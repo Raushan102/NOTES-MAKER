@@ -1,0 +1,433 @@
+# Notes Maker backend
+
+The backend of an AI personal tutor demo for data structures and algorithms. A
+student pastes a syllabus and gets topics; for each topic they get short notes,
+an animated step-by-step lesson, a five-question quiz, remedial notes when they
+are weak, and a chat buddy called Dost.
+
+The animation steps are never written by the AI. They come from tracers: plain
+Python that runs the real algorithm and records every step (line number,
+variables, what to draw, one fact). The AI writes only the notes, the narration
+sentence of each step, the quiz questions and the chat replies.
+
+Everything works without an AI key: the prepared seed content is served, and a
+generation that fails falls back to it.
+
+## Requirements
+
+- Python 3.11 or newer
+- An API key for Gemini or Claude (optional; the demo runs offline without one)
+
+## Setup
+
+```bash
+cd backend
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env
+.venv/bin/uvicorn app.main:app --reload
+```
+
+The server listens on http://localhost:8000. The database (`notes_maker.db`) is
+created on first start, and an empty database is filled with the four demo
+topics and their seed content.
+
+Fill in `.env` to use the AI:
+
+```env
+MODEL_PROVIDER=gemini
+GOOGLE_API_KEY=your-key
+MODEL_NOTES=model-name-from-the-provider-docs
+MODEL_QUIZ=model-name-from-the-provider-docs
+MODEL_REVIEW=model-name-from-the-provider-docs
+MODEL_CHAT=model-name-from-the-provider-docs
+```
+
+Model names are never hard-coded, because they change often. Copy the exact
+model string from the provider's model list:
+
+- Gemini: https://ai.google.dev/gemini-api/docs/models
+- Claude: https://platform.claude.com/docs/en/models/overview
+
+### Switching from Gemini to Claude
+
+Change the provider and the four model names in `.env`. Nothing else changes.
+
+```env
+MODEL_PROVIDER=anthropic
+ANTHROPIC_API_KEY=your-key
+MODEL_NOTES=model-name-from-the-provider-docs
+MODEL_QUIZ=model-name-from-the-provider-docs
+MODEL_REVIEW=model-name-from-the-provider-docs
+MODEL_CHAT=model-name-from-the-provider-docs
+```
+
+Restart the server. `GET /api/health` shows the provider and model names in use.
+Keys are read from the environment only; they are never logged and never
+returned by the API.
+
+## Seed and generate scripts
+
+Run these from the `backend` folder.
+
+| Command | What it does |
+| --- | --- |
+| `python -m app.seed.load_seed` | Loads the four topics and their seed content (status `fallback`). Content that was already approved by the AI is left alone. |
+| `python -m app.seed.load_seed --force` | Same, but also replaces approved content with the seed. |
+| `python -m app.generate_all` | Runs the content graph for all four topics. A topic is replaced only when every check passes; otherwise its seed content stays. |
+| `python -m app.generate_all --write-seed` | The same, and also writes the approved notes and questions into `app/seed/seed_content.json`. |
+| `python -m app.seed.build_seed` | Rebuilds the narration in `seed_content.json` from a fresh tracer run. |
+
+The seed narration is produced by `narration_from_fact` from each step's fact,
+so it can never disagree with the tracer.
+
+## API
+
+Base URL: `http://localhost:8000/api`. There is no login; everything belongs to
+the single student `demo`. Interactive docs are at http://localhost:8000/docs.
+
+Errors look like `{"detail": "...", "code": "..."}`.
+
+| Method and path | Purpose | Success |
+| --- | --- | --- |
+| `GET /health` | Status, provider, model names, limits left | 200 |
+| `POST /syllabus` | Turn a pasted syllabus into topics | 200 |
+| `GET /topics` | All topics with progress and content status | 200 |
+| `GET /topics/{slug}` | One topic | 200 |
+| `POST /topics/{slug}/generate` | Start generating content for a topic | 202, or 200 with the existing content |
+| `GET /topics/{slug}/lesson` | Notes, animated lesson and quiz | 200 |
+| `GET /topics/{slug}/remedial` | Remedial notes for a weak topic | 200 |
+| `GET /jobs/{id}` | Job status | 200 |
+| `GET /jobs/{id}/events` | Job progress as server-sent events | 200 |
+| `POST /tests` | Start a test over one or more topics | 201 |
+| `POST /tests/{id}/answers` | Submit answers, get the score | 200 |
+| `GET /performance` | Score, weak and mastered topics | 200 |
+| `POST /chat` | Stream a reply from Dost (server-sent events) | 200 |
+| `GET /chat/history` | The last 20 chat messages | 200 |
+| `POST /content/{id}/report` | Report a mistake in a piece of content | 201 |
+| `POST /content/{id}/revert` | Restore the previous version of a piece of content | 200 |
+
+### Health
+
+```bash
+curl http://localhost:8000/api/health
+```
+
+```json
+{
+  "status": "ok",
+  "provider": "gemini",
+  "models": {"notes": "", "quiz": "", "review": "", "chat": ""},
+  "api_key_configured": false,
+  "seed_fallback": true,
+  "limits": {"daily_generate": 30, "chat_hourly": 60, "generation_left": 30, "chat_left": 60}
+}
+```
+
+### Syllabus
+
+```bash
+curl -X POST http://localhost:8000/api/syllabus \
+  -H 'Content-type: application/json' \
+  -d '{"text": "Unit 1: Searching\n- Linear search\n- Binary search\nUnit 2: Sorting\n- Bubble sort", "deadline": "2026-12-31"}'
+```
+
+`text` is required (at most 20,000 characters). `deadline` and `hours_per_week`
+are optional. Without either, every topic has `planned_date: null`. The response
+lists the topics in study order and groups them into units. A topic that matches
+one of the four known topics gets its animation; any other topic is kept without
+one.
+
+### Topics and lesson
+
+```bash
+curl http://localhost:8000/api/topics
+curl http://localhost:8000/api/topics/binary-search
+curl http://localhost:8000/api/topics/binary-search/lesson
+```
+
+The lesson response holds:
+
+- `notes`: title, sections, key points
+- `lesson`: `code` (the source lines), `steps` (each with `line`, `vars`, `view`,
+  `fact`, `narration`)
+- `questions`: five questions with `options`, `correct_index` and `explanation`
+- `status` and `generated_by`: `approved` or `fallback`, and the model or `seed`
+- `content_ids`: ids for the report and revert endpoints
+
+`view` tells the frontend what to draw. For arrays: `values`, `marks` (named
+indexes), `dim` (faded indexes), `found`, `swapped`, `compared`, `sorted_from`.
+For trees: `nodes` (`id`, `value`, `left`, `right`), `current`, `visited`,
+`inserting`, `output`.
+
+### Generate and jobs
+
+```bash
+curl -X POST http://localhost:8000/api/topics/bubble-sort/generate \
+  -H 'Content-type: application/json' -d '{"force": true}'
+```
+
+```json
+{"topic_slug": "bubble-sort", "job_id": 3, "status": "queued", "message": "Generation started. Follow it with GET /api/jobs/{job_id}/events.", "content": null}
+```
+
+Without `force`, a topic whose content is already approved is returned as it is
+(200, `content` filled) and no AI call is made. A second generation for the same
+topic while one is running returns 409.
+
+```bash
+curl http://localhost:8000/api/jobs/3
+curl -N http://localhost:8000/api/jobs/3/events
+```
+
+```
+event: progress
+data: {"job_id": 3, "status": "running", "stage": "Writing notes", "percent": 30, "message": null}
+
+event: done
+data: {"job_id": 3, "status": "done", "stage": "done", "percent": 100, "message": "All checks passed and the content was saved."}
+```
+
+Events already produced are replayed, so a client that connects late still sees
+the whole run. A failed job ends with `event: failed` and a plain message.
+
+### Tests, performance and remedial notes
+
+```bash
+curl -X POST http://localhost:8000/api/tests \
+  -H 'Content-type: application/json' -d '{"topic_slugs": ["binary-search"]}'
+```
+
+The questions come back without the correct answers. Submit answers by question
+id:
+
+```bash
+curl -X POST http://localhost:8000/api/tests/1/answers \
+  -H 'Content-type: application/json' \
+  -d '{"answers": [{"question_id": 6, "chosen_index": 0}, {"question_id": 7, "chosen_index": 1}]}'
+```
+
+The response gives the score, the right answer and explanation for every
+question, the updated topic scores, `weak_topics`, and for each weak topic the
+remedial job (`remedial` and `remedial_job_ids`). Remedial notes are written in
+the background; read them when the job is done:
+
+```bash
+curl http://localhost:8000/api/performance
+curl http://localhost:8000/api/topics/binary-search/remedial
+```
+
+### Chat
+
+```bash
+curl -N -X POST http://localhost:8000/api/chat \
+  -H 'Content-type: application/json' \
+  -d '{"message": "Yeh step samajh nahi aaya", "topic_slug": "binary-search", "step": 4}'
+```
+
+```
+event: chat.token
+data: {"token": "Chalo, "}
+
+event: chat.done
+data: {"message_id": 12, "reply": "Chalo, ...", "offline": false}
+```
+
+`step` is the zero-based index of the step on screen. Dost is told the topic,
+that step's fact, narration and variables, the weak topics and the last ten
+messages. A message is at most 1,000 characters. If the AI is unavailable and
+`USE_SEED_FALLBACK` is on, a plain reply built from the current step is streamed
+and `offline` is `true`; with the fallback off, a single `chat.error` event is
+sent instead.
+
+```bash
+curl http://localhost:8000/api/chat/history
+```
+
+### Report and revert
+
+```bash
+curl -X POST http://localhost:8000/api/content/4/report \
+  -H 'Content-type: application/json' -d '{"comment": "The summary is confusing."}'
+curl -X POST http://localhost:8000/api/content/4/revert
+```
+
+A report is stored for review. Revert restores the previous version of that
+content as a new version and returns 400 when there is no earlier version.
+
+### Status codes
+
+| Code | When |
+| --- | --- |
+| 400 | Invalid input: missing or oversized fields, an answer that does not belong to the test, a test that was already submitted |
+| 404 | Unknown topic, content, job, lesson or remedial notes |
+| 409 | Generation is already running for this topic |
+| 429 | Daily generation limit or hourly chat limit reached |
+| 502 | `POST /syllabus`: the AI provider failed and `USE_SEED_FALLBACK` is off |
+| 503 | `POST /syllabus`: no key, no model name or no quota, and `USE_SEED_FALLBACK` is off |
+
+With the fallback on, a failed AI call never becomes an HTTP error: a
+generation job ends with the seed content or a plain failure message, and chat
+sends an offline reply or a `chat.error` event.
+
+## How content is produced
+
+**Tracers** (`app/tracers/`). Each module exposes `CODE` (the source lines the
+student sees) and `trace(**inputs)` (the recorded steps). A step is
+`{line, vars, view, fact}`: the line that is executing, the variables, what to
+draw, and one plain fact about the step. Line numbers come from a real run of
+the function, so they always match the code.
+
+| Topic | `tracer_key` | Sample input | Steps |
+| --- | --- | --- | --- |
+| Linear search | `linear-search` | 8 unsorted numbers, target 9 | 5 |
+| Binary search | `binary-search` | 10 sorted numbers, target 23 | 16 |
+| Bubble sort | `bubble-sort` | `[5, 1, 4, 2, 8, 3]` | 31 |
+| BST insert and in-order traversal | `bst-insert-traversal` | `[50, 30, 70, 20, 40, 60, 80]` | 30 |
+
+**Content graph** (`app/graphs/content_graph.py`)
+
+1. `load_tracer` runs the real algorithm and records the steps.
+2. In parallel the AI writes the notes, one narration sentence per step, and
+   five questions. It is never asked for steps, line numbers, variables or code.
+3. `validate_schema` validates every answer with Pydantic again.
+4. `check_answers` asks a second AI call to answer the quiz without the key. A
+   question whose two answers disagree is removed.
+5. `check_narration` checks the length and that every number in a narration
+   appears in that step's variables, view or fact.
+6. `review` is an AI review of the notes and narration.
+7. `route`: everything passed, so save as `approved`; a part failed and retries
+   are left, so redo only that part (up to `MAX_RETRIES`); otherwise save the
+   seed content with status `fallback`.
+
+If fewer than four questions survive the answer check, new questions are
+requested once; if that also fails, the topic falls back.
+
+**Remedial graph** (`app/graphs/remedial_graph.py`): from up to three wrong
+answers and the misunderstanding behind each, the AI writes notes with the
+misconception, a counter-example, the correct idea and two check questions. The
+notes are validated and reviewed, then saved as kind `remedial`.
+
+**Syllabus graph** (`app/graphs/syllabus_graph.py`): the text is cleaned, the AI
+extracts units and topics, and plain code maps them to the known slugs, removes
+duplicates, orders them by prerequisites and adds dates when a deadline or
+weekly hours were given. If the AI is unavailable, the known topics are found by
+name.
+
+**Reliability of every AI call** (`app/llm/retry.py`): a concurrency limit, a
+timeout, exponential backoff on rate limits and transient provider errors, and
+one retry with the validator's message when the answer does not validate. Each
+call logs one JSON line with role, model, tokens, seconds and `ok`, and writes a
+`usage_log` row. User text and keys are never logged.
+
+## Learning rules
+
+A topic's score uses its last ten answers. The newest answer has weight 1 and
+each older one is multiplied by 0.8:
+
+    score = sum(weight x correct) / sum(weight)
+
+- **Weak**: at least 3 answers and score below `WEAK_THRESHOLD` (0.6).
+- **Mastered**: at least 5 answers and score at or above `MASTERED_THRESHOLD` (0.85).
+
+Scores are updated after every submitted test.
+
+## Settings
+
+All settings live in `.env`; see `.env.example` for the full list.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MODEL_PROVIDER` | `gemini` | `gemini` or `anthropic` |
+| `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY` | empty | Key for the chosen provider |
+| `MODEL_NOTES`, `MODEL_QUIZ`, `MODEL_REVIEW`, `MODEL_CHAT` | empty | Model name per role |
+| `MAX_RETRIES` | `2` | Retries per failed step |
+| `LLM_CONCURRENCY` | `2` | Parallel AI calls |
+| `LLM_TIMEOUT_SECONDS` | `60` | Timeout per call |
+| `WEAK_THRESHOLD`, `MASTERED_THRESHOLD` | `0.6`, `0.85` | Learning rules |
+| `DAILY_GENERATE_LIMIT` | `30` | Generation calls per day |
+| `CHAT_HOURLY_LIMIT` | `60` | Chat messages per hour |
+| `USE_SEED_FALLBACK` | `true` | Use the seed content when generation fails |
+| `DATABASE_URL` | `sqlite:///./notes_maker.db` | Database |
+| `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed browser origins |
+| `AUTO_LOAD_SEED` | `true` | Load the seed into an empty database at startup |
+
+## Project layout
+
+```
+backend/
+  app/
+    main.py            FastAPI app, CORS, error handling
+    config.py          settings from the environment
+    db.py              SQLite engine and sessions
+    models.py          tables
+    errors.py          application errors and their status codes
+    sse.py             server-sent event helper
+    generate_all.py    python -m app.generate_all
+    schemas/           Pydantic models for AI output and API requests
+    tracers/           base, binary_search, linear_search, bubble_sort, bst, registry
+    llm/               factory, prompts, retry, usage
+    graphs/            syllabus_graph, content_graph, remedial_graph
+    services/          content, learning, chat, limits, jobs
+    routes/            health, syllabus, topics, tests, chat, jobs
+    seed/              seed_content.json, load_seed.py, build_seed.py
+  tests/
+  .env.example
+  requirements.txt
+  pytest.ini
+  README.md
+```
+
+## Tests
+
+```bash
+cd backend
+.venv/bin/pytest
+```
+
+The suite runs offline. It switches off the `.env` file, uses a temporary SQLite
+file, and replaces the chat model with a fake, so no test calls a real AI.
+
+## Assumptions
+
+- **One student.** No login; every row belongs to `demo`. Rate limits are kept
+  in memory and reset when the server restarts.
+- **Four animated topics.** Only linear search, binary search, bubble sort and
+  BST insert with in-order traversal have tracers. Other topics from a syllabus
+  are stored and get notes and a quiz, but no animation. Each tracer runs its
+  fixed sample input; tracers reject anything else and never run user or AI code.
+  The binary search tracer handles a target that is present and one that is
+  missing; the lesson shows the present case.
+- **A new syllabus replaces the topic list.** Topics that are not in the new
+  syllabus are removed together with their content; topics with the same slug
+  keep theirs.
+- **Time plan.** Two hours per topic. With no deadline and no hours there are no
+  dates. With a deadline too close for an even plan, one topic is planned per
+  day and the response says so.
+- **Seed content has status `fallback`.** `POST /topics/{slug}/generate` without
+  `force` only returns content when every kind is `approved`; otherwise it
+  starts a job. A forced regeneration that fails keeps the approved content.
+- **Narration numbers.** A narration that mentions a number the step does not
+  show is retried once. If the retry has the same problem, the topic falls back,
+  because the seed narration always matches.
+- **Answer check.** A topic can end up with four questions when one is removed
+  for disagreeing with the blind answer key.
+- **Remedial notes have no seed fallback.** They are written only for a weak
+  topic. If the AI is unavailable the job fails with a clear message and the
+  topic stays weak.
+- **Chat offline reply.** With `USE_SEED_FALLBACK` on, Dost answers from the
+  current step instead of failing.
+- **Chat history.** The last ten messages go to the model; the API returns the
+  last twenty.
+- **Reports and revert.** A report is stored for review and does not hide the
+  content. Revert restores the previous version as a new version.
+- **Jobs.** Jobs run as in-process tasks and their events are kept in memory
+  (200 per job). After a restart, the events of an old job are gone and the
+  events endpoint reports an interrupted job as `failed`.
+- **Syllabus parsing uses the `notes` model role**, so `MODEL_NOTES` must be set
+  for the AI path.
+- **Extra tables.** `syllabi`, `topics.planned_date`, `content_versions.status`
+  and `model_used`, `usage_log` and `mistake_reports` were added to store the
+  study plan, the version history, the AI usage and the reports.
+- **Request size.** Bodies are capped at 256 KB; the syllabus text at 20,000
+  characters and a chat message at 1,000 characters.
