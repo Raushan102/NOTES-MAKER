@@ -58,7 +58,7 @@ def _owned_note(db: Session, note_id: int, owner_id: str) -> UserNote:
 def _stable_key(title: str) -> str:
     """Build a stable, Unicode-safe key so Hindi and other scripts do not collide."""
     normalized = unicodedata.normalize("NFKC", title).casefold()
-    key = re.sub(r"[^\\w]+", "-", normalized, flags=re.UNICODE).strip("-_")
+    key = re.sub(r"[^\w]+", "-", normalized, flags=re.UNICODE).strip("-_")
     digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
     if not key:
         key = f"topic-{digest}"
@@ -189,8 +189,19 @@ def _unit_status(topic_statuses: list[str]) -> str:
     return "pending"
 
 
-def _structure(db: Session, note: UserNote) -> dict[str, Any]:
-    syllabus = _latest_completed_syllabus(db, note.id)
+def _structure(
+    db: Session, note: UserNote, syllabus_version_number: int | None = None
+) -> dict[str, Any]:
+    if syllabus_version_number is None:
+        syllabus = _latest_completed_syllabus(db, note.id)
+    else:
+        syllabus = db.scalar(
+            select(NoteSyllabusVersion).where(
+                NoteSyllabusVersion.note_id == note.id,
+                NoteSyllabusVersion.version == syllabus_version_number,
+                NoteSyllabusVersion.parse_status == "completed",
+            )
+        )
     if syllabus is None:
         return {
             "note_id": note.id,
@@ -326,11 +337,24 @@ async def create_note_syllabus(
 @router.get("/{note_id}/structure")
 def get_note_structure(
     note_id: int,
+    version: int | None = None,
     user: dict = Depends(get_current_user),
     db: Session = Depends(get_user_db),
 ) -> dict[str, Any]:
     note = _owned_note(db, note_id, user["id"])
-    return _structure(db, note)
+    if version is not None and version < 1:
+        raise HTTPException(status_code=400, detail="Syllabus version must be 1 or greater.")
+    if version is not None:
+        requested = db.scalar(
+            select(NoteSyllabusVersion.id).where(
+                NoteSyllabusVersion.note_id == note_id,
+                NoteSyllabusVersion.version == version,
+                NoteSyllabusVersion.parse_status == "completed",
+            )
+        )
+        if requested is None:
+            raise HTTPException(status_code=404, detail="Completed syllabus version not found.")
+    return _structure(db, note, version)
 
 
 @router.get("/{note_id}/syllabus-versions")
