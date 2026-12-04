@@ -91,8 +91,9 @@ Errors look like `{"detail": "...", "code": "..."}`.
 | Method and path | Purpose | Success |
 | --- | --- | --- |
 | `GET /health` | Status, provider, model names, limits left | 200 |
+| `POST /health/ai-check` | Call every AI role once and report what happened | 200 |
 | `POST /syllabus` | Turn a pasted syllabus into topics | 200 |
-| `GET /topics` | All topics with progress and content status | 200 |
+| `GET /topics` | The active topics with progress and content status; `?include_inactive=true` returns every topic | 200 |
 | `GET /topics/{slug}` | One topic | 200 |
 | `POST /topics/{slug}/generate` | Start generating content for a topic | 202, or 200 with the existing content |
 | `GET /topics/{slug}/lesson` | Notes, animated lesson and quiz | 200 |
@@ -124,6 +125,30 @@ curl http://localhost:8000/api/health
 }
 ```
 
+`POST /health/ai-check` calls each role (notes, quiz, review, chat) once with a
+tiny prompt, in that order, and reports what happened:
+
+```bash
+curl -X POST http://localhost:8000/api/health/ai-check
+```
+
+```json
+{
+  "provider": "gemini",
+  "results": [
+    {"role": "notes", "model": "<MODEL_NOTES>", "ok": false, "seconds": 0.01, "reason": "not_configured"},
+    {"role": "quiz", "model": "<MODEL_QUIZ>", "ok": false, "seconds": 0.01, "reason": "not_configured"},
+    {"role": "review", "model": "<MODEL_REVIEW>", "ok": false, "seconds": 0.01, "reason": "not_configured"},
+    {"role": "chat", "model": "<MODEL_CHAT>", "ok": false, "seconds": 0.01, "reason": "not_configured"}
+  ],
+  "generation_left": 26
+}
+```
+
+Every role counts as one generation call against `DAILY_GENERATE_LIMIT`, because
+it is a real call to the provider. When the limit is reached the check stops
+with 429. The response never holds a key.
+
 ### Syllabus
 
 ```bash
@@ -137,6 +162,14 @@ are optional. Without either, every topic has `planned_date: null`. The response
 lists the topics in study order and groups them into units. A topic that matches
 one of the four known topics gets its animation; any other topic is kept without
 one.
+
+`source` is `ai` or `fallback`. With `fallback` the topics were read from the
+text by name, and `reason` is the short code for why the AI could not read it.
+Known topics are recognised by name; any other short line is kept as a topic
+without an animation.
+
+A new syllabus never deletes anything. Its topics become the active ones, and
+every other topic is kept, inactive, with its content and progress.
 
 ### Topics and lesson
 
@@ -154,6 +187,11 @@ The lesson response holds:
 - `questions`: five questions with `options`, `correct_index` and `explanation`
 - `status` and `generated_by`: `approved` or `fallback`, and the model or `seed`
 - `content_ids`: ids for the report and revert endpoints
+
+Every topic has `active`. `GET /topics` returns the active topics, that is the
+newest syllabus. `GET /topics?include_inactive=true` returns every topic ever
+seen. `GET /topics/{slug}`, the lesson, generate and test endpoints work for
+inactive topics too.
 
 `view` tells the frontend what to draw. For arrays: `values`, `marks` (named
 indexes), `dim` (faded indexes), `found`, `swapped`, `compared`, `sorted_from`.
@@ -185,11 +223,17 @@ event: progress
 data: {"job_id": 3, "status": "running", "stage": "Writing notes", "percent": 30, "message": null}
 
 event: done
-data: {"job_id": 3, "status": "done", "stage": "done", "percent": 100, "message": "All checks passed and the content was saved."}
+data: {"job_id": 3, "status": "done", "stage": "done", "percent": 100, "message": "Some checks failed, so the seed fallback was saved.", "result": {"message": "rate_limited", "detail": "Some checks failed, so the seed fallback was saved."}}
 ```
 
 Events already produced are replayed, so a client that connects late still sees
 the whole run. A failed job ends with `event: failed` and a plain message.
+
+The last event of a job carries `result.message`, a short reason code
+(`rate_limited`, `provider_busy`, `bad_key`, `model_not_found`, `timeout`,
+`invalid_output`, `not_configured` and a few more), and `result.detail`, the
+plain sentence. `result.message` is `null` when the AI wrote the content.
+`GET /jobs/{id}` returns the same `result`.
 
 ### Tests, performance and remedial notes
 
@@ -230,15 +274,16 @@ event: chat.token
 data: {"token": "Chalo, "}
 
 event: chat.done
-data: {"message_id": 12, "reply": "Chalo, ...", "offline": false}
+data: {"message_id": 12, "reply": "Chalo, ...", "offline": false, "offline_reason": null}
 ```
 
 `step` is the zero-based index of the step on screen. Dost is told the topic,
 that step's fact, narration and variables, the weak topics and the last ten
 messages. A message is at most 1,000 characters. If the AI is unavailable and
-`USE_SEED_FALLBACK` is on, a plain reply built from the current step is streamed
-and `offline` is `true`; with the fallback off, a single `chat.error` event is
-sent instead.
+`USE_SEED_FALLBACK` is on, a plain reply built from the current step is streamed,
+`offline` is `true` and `offline_reason` is the short reason code. With the
+fallback off, a single `chat.error` event is sent instead, with `message` and
+`reason`.
 
 ```bash
 curl http://localhost:8000/api/chat/history
@@ -262,7 +307,7 @@ content as a new version and returns 400 when there is no earlier version.
 | 400 | Invalid input: missing or oversized fields, an answer that does not belong to the test, a test that was already submitted |
 | 404 | Unknown topic, content, job, lesson or remedial notes |
 | 409 | Generation is already running for this topic |
-| 429 | Daily generation limit or hourly chat limit reached |
+| 429 | Daily generation limit (including `POST /health/ai-check`, one use per role) or hourly chat limit reached |
 | 502 | `POST /syllabus`: the AI provider failed and `USE_SEED_FALLBACK` is off |
 | 503 | `POST /syllabus`: no key, no model name or no quota, and `USE_SEED_FALLBACK` is off |
 
@@ -311,14 +356,25 @@ notes are validated and reviewed, then saved as kind `remedial`.
 **Syllabus graph** (`app/graphs/syllabus_graph.py`): the text is cleaned, the AI
 extracts units and topics, and plain code maps them to the known slugs, removes
 duplicates, orders them by prerequisites and adds dates when a deadline or
-weekly hours were given. If the AI is unavailable, the known topics are found by
-name.
+weekly hours were given. If the AI is unavailable, the topics are read from the
+text by name and unknown topics are kept. Saving marks the topics of this
+syllabus active and all others inactive; nothing is deleted.
 
 **Reliability of every AI call** (`app/llm/retry.py`): a concurrency limit, a
 timeout, exponential backoff on rate limits and transient provider errors, and
 one retry with the validator's message when the answer does not validate. Each
 call logs one JSON line with role, model, tokens, seconds and `ok`, and writes a
 `usage_log` row. User text and keys are never logged.
+
+When `MODEL_FALLBACK` names a model and the first one stays rate limited or busy
+after the normal retries, that model is tried once more for the same role, and
+the switch is logged.
+
+**Why the AI failed** (`app/llm/reasons.py`). Wherever a failed AI call is
+replaced by something else (chat, content generation, syllabus parsing), one
+warning line is logged with the error class and a safe message of at most 200
+characters. The API returns only the short reason code. Raw provider text and
+keys are never logged and never returned.
 
 ## Learning rules
 
@@ -341,6 +397,7 @@ All settings live in `.env`; see `.env.example` for the full list.
 | `MODEL_PROVIDER` | `gemini` | `gemini` or `anthropic` |
 | `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY` | empty | Key for the chosen provider |
 | `MODEL_NOTES`, `MODEL_QUIZ`, `MODEL_REVIEW`, `MODEL_CHAT` | empty | Model name per role |
+| `MODEL_FALLBACK` | empty | Second model, tried once when the first stays rate limited or busy |
 | `MAX_RETRIES` | `2` | Retries per failed step |
 | `LLM_CONCURRENCY` | `2` | Parallel AI calls |
 | `LLM_TIMEOUT_SECONDS` | `60` | Timeout per call |
@@ -366,7 +423,7 @@ backend/
     generate_all.py    python -m app.generate_all
     schemas/           Pydantic models for AI output and API requests
     tracers/           base, binary_search, linear_search, bubble_sort, bst, registry
-    llm/               factory, prompts, retry, usage
+    llm/               factory, prompts, retry, reasons, usage
     graphs/            syllabus_graph, content_graph, remedial_graph
     services/          content, learning, chat, limits, jobs
     routes/            health, syllabus, topics, tests, chat, jobs
@@ -398,9 +455,25 @@ file, and replaces the chat model with a fake, so no test calls a real AI.
   fixed sample input; tracers reject anything else and never run user or AI code.
   The binary search tracer handles a target that is present and one that is
   missing; the lesson shows the present case.
-- **A new syllabus replaces the topic list.** Topics that are not in the new
-  syllabus are removed together with their content; topics with the same slug
-  keep theirs.
+- **A new syllabus never deletes.** Its topics become the active ones. A topic
+  that is not in it is marked inactive and keeps its content, its progress and
+  its lesson; `GET /topics` hides it unless `include_inactive=true` is given.
+  An existing database file is updated in place at startup, so nobody has to
+  delete it.
+- **The fallback syllabus parser keeps unknown topics.** Without the AI, a line
+  that names a known topic gets that topic; any other short line (at most 8
+  words, no colon) is kept as a topic without an animation. Unit headings and
+  course-code lines are not topics. If the text holds no topic at all, the four
+  known topics are returned.
+- **Why the AI failed is a code, not provider text.** The reason codes are
+  `rate_limited`, `provider_busy`, `bad_key`, `model_not_found`, `timeout`,
+  `invalid_output`, `not_configured`, `quota_exceeded`, `no_seed_content`,
+  `provider_error` and `unknown`. A rate limit that never clears is reported as
+  `rate_limited`. The log line holds the error class and a safe message of at
+  most 200 characters.
+- **`POST /health/ai-check` counts against the daily limit.** Each role is a
+  real provider call, so the check uses four generation calls. When fewer are
+  left it stops with 429.
 - **Time plan.** Two hours per topic. With no deadline and no hours there are no
   dates. With a deadline too close for an even plan, one topic is planned per
   day and the response says so.

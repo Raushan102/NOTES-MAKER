@@ -50,6 +50,7 @@ class SyllabusTopicOut(BaseModel):
     prerequisites: list[str] = Field(default_factory=list)
     tracer_key: str | None = None
     planned_date: date | None = None
+    active: bool = True
 
 
 class SyllabusUnitOut(BaseModel):
@@ -65,6 +66,9 @@ class SyllabusResponse(BaseModel):
     units: list[SyllabusUnitOut]
     topics: list[SyllabusTopicOut]
     message: str | None = None
+    reason: str | None = Field(
+        default=None, description="Why the known topics were used instead of the AI"
+    )
 
 
 class TopicProgress(BaseModel):
@@ -91,6 +95,7 @@ class TopicOut(BaseModel):
     prerequisites: list[str] = Field(default_factory=list)
     tracer_key: str | None = None
     planned_date: date | None = None
+    active: bool = True
     progress: TopicProgress
     content: ContentSummary
 
@@ -107,6 +112,13 @@ class GenerateResponse(BaseModel):
     content: LessonOut | None = None
 
 
+class JobResult(BaseModel):
+    message: str | None = Field(
+        default=None, description="Short reason code, for example rate_limited"
+    )
+    detail: str | None = Field(default=None, description="Plain sentence about the result")
+
+
 class JobOut(BaseModel):
     id: int
     type: str
@@ -115,6 +127,7 @@ class JobOut(BaseModel):
     progress: int = 0
     result_ref: str | None = None
     error: str | None = None
+    result: JobResult = Field(default_factory=JobResult)
     created_at: datetime
 
 
@@ -125,6 +138,7 @@ class TopicPerformanceOut(BaseModel):
     score: float
     is_weak: bool
     is_mastered: bool
+    active: bool = True
 
 
 class PerformanceOut(BaseModel):

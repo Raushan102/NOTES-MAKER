@@ -38,6 +38,7 @@ def _topic_out(db: Session, topic: Topic) -> TopicOut:
         prerequisites=list(topic.prerequisites or []),
         tracer_key=topic.tracer_key,
         planned_date=topic.planned_date,
+        active=topic.active,
         progress=TopicProgress(
             answers=answers,
             score=round(score, 4) if answers else None,
@@ -50,8 +51,14 @@ def _topic_out(db: Session, topic: Topic) -> TopicOut:
 
 
 @router.get("/topics", response_model=list[TopicOut])
-def list_topics(db: Session = Depends(get_db)) -> list[TopicOut]:
-    topics = db.scalars(select(Topic).order_by(Topic.position, Topic.id)).all()
+def list_topics(
+    include_inactive: bool = False, db: Session = Depends(get_db)
+) -> list[TopicOut]:
+    """The topics of the newest syllabus. With include_inactive, every topic ever seen."""
+    query = select(Topic).order_by(Topic.position, Topic.id)
+    if not include_inactive:
+        query = query.where(Topic.active.is_(True))
+    topics = db.scalars(query).all()
     return [_topic_out(db, topic) for topic in topics]
 
 

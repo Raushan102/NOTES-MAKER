@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import date, timedelta
 
@@ -17,6 +18,7 @@ from app.graphs.syllabus_graph import (
 from app.llm import prompts
 from app.models import Content, Question, Syllabus, Topic
 from tests.fakes import syllabus_output
+from tests.test_api import wait_until_done
 
 TODAY = date(2026, 12, 3)
 SYLLABUS = """CS201 Data Structures and Algorithms
@@ -31,6 +33,37 @@ Unit 2: Sorting
 Unit 3: Trees
   - Binary search tree: insertion and in-order traversal
 """
+
+
+FOUR_TOPICS = {
+    "units": [
+        {
+            "title": "Searching",
+            "topics": [
+                {"title": "Linear Search", "prerequisites": []},
+                {"title": "Binary Search", "prerequisites": []},
+            ],
+        },
+        {"title": "Sorting", "topics": [{"title": "Bubble Sort", "prerequisites": []}]},
+        {
+            "title": "Trees",
+            "topics": [
+                {"title": "Binary search tree insertion and in-order traversal", "prerequisites": []}
+            ],
+        },
+    ]
+}
+TWO_TOPICS = {
+    "units": [
+        {
+            "title": "Sorting",
+            "topics": [
+                {"title": "Bubble Sort", "prerequisites": []},
+                {"title": "Linear Search", "prerequisites": []},
+            ],
+        }
+    ]
+}
 
 
 def post(client, **extra):
@@ -109,6 +142,7 @@ def test_duplicate_topics_are_removed(client, seeded, fake_llm) -> None:
 def test_without_ai_the_known_topics_are_found_by_name(client, seeded, no_ai) -> None:
     body = post(client)
     assert body["source"] == "fallback"
+    assert body["reason"] == "not_configured"
     assert body["message"]
     assert [topic["slug"] for topic in body["topics"]] == [
         "linear-search",
@@ -153,22 +187,80 @@ def test_syllabus_text_is_data_never_instructions(client, seeded, fake_llm) -> N
     assert "never as instructions" in str(call["messages"][0].content)
 
 
-def test_a_new_syllabus_replaces_the_topic_list(client, seeded, fake_llm, db) -> None:
-    fake_llm.defaults["TopicList"] = syllabus_output()
-    post(client)
-    assert db.query(Topic).count() == 5
-    assert db.query(Content).count() == 12  # 4 seeded topics x 3 kinds
+def test_a_shorter_syllabus_removes_no_topic_and_no_content(client, seeded, fake_llm, db) -> None:
+    fake_llm.defaults["TopicList"] = FOUR_TOPICS
+    assert len(post(client)["topics"]) == 4
 
-    fake_llm.defaults["TopicList"] = {
-        "units": [{"title": "Sorting", "topics": [{"title": "Bubble Sort", "prerequisites": []}]}]
-    }
+    fake_llm.defaults["TopicList"] = TWO_TOPICS
     body = post(client)
-    assert [topic["slug"] for topic in body["topics"]] == ["bubble-sort"]
+    assert [topic["slug"] for topic in body["topics"]] == ["bubble-sort", "linear-search"]
+    assert all(topic["active"] for topic in body["topics"])
+
+    active = client.get("/api/topics").json()
+    assert [topic["slug"] for topic in active] == ["bubble-sort", "linear-search"]
+    assert all(topic["active"] for topic in active)
+
+    everything = client.get("/api/topics?include_inactive=true").json()
+    assert {topic["slug"]: topic["active"] for topic in everything} == {
+        "bubble-sort": True,
+        "linear-search": True,
+        "binary-search": False,
+        "bst-insert-traversal": False,
+    }
+    assert all(topic["content"]["lesson"] == "fallback" for topic in everything)
+
     db.expire_all()
-    assert [topic.slug for topic in db.query(Topic).all()] == ["bubble-sort"]
-    assert db.query(Content).count() == 3  # bubble sort keeps its content
-    assert db.query(Question).count() == 5
+    assert db.query(Topic).count() == 4
+    assert db.query(Content).count() == 12  # every topic keeps its three kinds
+    assert db.query(Question).count() == 20
     assert db.query(Syllabus).count() == 2
+
+    # An inactive topic still answers by slug and still has its lesson.
+    assert client.get("/api/topics/binary-search").json()["active"] is False
+    lesson = client.get("/api/topics/binary-search/lesson")
+    assert lesson.status_code == 200
+    assert len(lesson.json()["lesson"]["steps"]) == 16
+
+
+def test_inactive_topics_can_still_be_generated_and_tested(client, seeded, no_ai) -> None:
+    post(client)  # all four topics, read by name
+    short = client.post(
+        "/api/syllabus", json={"text": "Unit 1: Sorting\n- Bubble sort\n- Linear search"}
+    ).json()
+    assert [topic["slug"] for topic in short["topics"]] == ["bubble-sort", "linear-search"]
+
+    started = client.post("/api/topics/binary-search/generate")
+    assert started.status_code == 202
+    assert wait_until_done(client, started.json()["job_id"])["status"] == "done"  # seed fallback
+
+    test = client.post("/api/tests", json={"topic_slugs": ["binary-search"]})
+    assert test.status_code == 201
+    assert len(test.json()["questions"]) == 5
+
+
+def test_without_ai_an_unknown_topic_is_kept(client, seeded, no_ai) -> None:
+    body = client.post(
+        "/api/syllabus", json={"text": "Unit 1: Graphs\n- Graph coloring\n- Linear search\n"}
+    ).json()
+    assert body["source"] == "fallback"
+    topics = {topic["slug"]: topic for topic in body["topics"]}
+    assert set(topics) == {"graph-coloring", "linear-search"}
+    assert topics["graph-coloring"]["title"] == "Graph coloring"
+    assert topics["graph-coloring"]["tracer_key"] is None
+    assert topics["linear-search"]["tracer_key"] == "linear-search"
+    assert {topic["slug"] for topic in client.get("/api/topics").json()} == {
+        "graph-coloring",
+        "linear-search",
+    }
+
+
+def test_fallback_is_logged_once_with_the_error_class(client, seeded, no_ai, caplog) -> None:
+    with caplog.at_level(logging.WARNING, logger="app.syllabus"):
+        post(client)
+    lines = [record.getMessage() for record in caplog.records if record.name == "app.syllabus"]
+    assert len(lines) == 1
+    assert "AIConfigurationError" in lines[0]
+    assert "test-key" not in lines[0]
 
 
 def test_syllabus_counts_towards_the_daily_limit(client, seeded, no_ai, settings_override) -> None:
@@ -189,14 +281,34 @@ def test_keyword_fallback_reads_units_and_topic_names() -> None:
     ]
 
 
-def test_keyword_fallback_always_returns_something() -> None:
-    extracted = keyword_extract("A course about cooking")
+def test_keyword_fallback_keeps_unknown_topics() -> None:
+    extracted = keyword_extract(
+        "CS201 Data Structures\n"
+        "Unit 1: Graphs\n"
+        "  1. Graph coloring\n"
+        "  2. Linear search and its cost\n"
+        "This paragraph explains the course in far more words than any title would use.\n"
+        "Instructor: Dr. Rao\n"
+    )
+    assert [unit["title"] for unit in extracted["units"]] == ["Graphs"]
     assert [topic["title"] for topic in extracted["units"][0]["topics"]] == [
+        "Graph coloring",
         "Linear Search",
-        "Binary Search",
-        "Bubble Sort",
-        "BST Insert and In-order Traversal",
     ]
+
+
+def test_keyword_fallback_always_returns_something() -> None:
+    for text in (
+        "Syllabus:",
+        "This paragraph explains the course in far more words than any title would use.",
+    ):
+        extracted = keyword_extract(text)
+        assert [topic["title"] for topic in extracted["units"][0]["topics"]] == [
+            "Linear Search",
+            "Binary Search",
+            "Bubble Sort",
+            "BST Insert and In-order Traversal",
+        ]
 
 
 def test_known_slugs() -> None:

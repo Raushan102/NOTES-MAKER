@@ -15,6 +15,7 @@ route:  all passed                      -> save as approved
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated, Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -24,6 +25,7 @@ from app.config import get_settings
 from app.errors import AIError
 from app.llm import prompts
 from app.llm.factory import configured_model
+from app.llm.reasons import describe, first_error
 from app.llm.retry import call_structured
 from app.schemas.lesson import (
     NarrationOutput,
@@ -34,6 +36,8 @@ from app.schemas.lesson import (
 from app.schemas.notes import Notes
 from app.schemas.quiz import AnswerCheckOutput, QuestionSet, ReviewOutput
 from app.services import content as content_service
+
+logger = logging.getLogger("app.content")
 
 MIN_QUESTIONS = 4
 PARTS = ("notes", "narration", "questions")
@@ -61,11 +65,13 @@ class ContentState(TypedDict, total=False):
     failed: Annotated[list[str], merge_list]
     ai_failed: Annotated[list[str], merge_list]
     errors: Annotated[list[str], merge_list]
+    ai_errors: Annotated[list[dict[str, Any]], merge_list]
     warnings: Annotated[list[str], merge_list]
     models: Annotated[dict[str, str], merge_dict]
     retries: int
     status: str
     message: str
+    reason: str
     redo: list[str]
     question_regen_used: bool
     regen_requested: bool
@@ -90,11 +96,13 @@ def initial_state(topic: dict[str, Any]) -> ContentState:
         "failed": [],
         "ai_failed": [],
         "errors": [],
+        "ai_errors": [],
         "warnings": [],
         "models": {},
         "retries": 0,
         "status": "running",
         "message": "",
+        "reason": "",
         "redo": [],
         "question_regen_used": False,
         "regen_requested": False,
@@ -108,7 +116,32 @@ def initial_state(topic: dict[str, Any]) -> ContentState:
 
 
 def _ai_failure(part: str, exc: Exception) -> dict[str, Any]:
-    return {"failed": [part], "ai_failed": [part], "errors": [f"{part}: {exc}"]}
+    return {
+        "failed": [part],
+        "ai_failed": [part],
+        "errors": [f"{part}: {exc}"],
+        "ai_errors": [{"part": part, **describe(exc)}],
+    }
+
+
+def _model_used(used: dict[str, str], role: str) -> str:
+    """The model that answered, or the configured one when it is not known."""
+    return used.get("model") or configured_model(role)
+
+
+def _fallback_reason(state: ContentState) -> str:
+    """A short code for why the topic is falling back."""
+    error = first_error(state.get("ai_errors") or [], PARTS + ("review",))
+    if error is not None:
+        return str(error["reason"])
+    failed = set(state.get("failed") or [])
+    if int(state.get("narration_warnings_seen") or 0) >= 2:
+        return "narration_mismatch"
+    if "questions" in failed and state.get("question_regen_used"):
+        return "answers_disagreed"
+    if failed & {"notes", "narration"}:
+        return "review_rejected"
+    return "invalid_output" if failed else "checks_failed"
 
 
 # --- nodes -------------------------------------------------------------------
@@ -123,19 +156,21 @@ def load_tracer(state: ContentState) -> dict[str, Any]:
 
 
 async def write_notes(state: ContentState) -> dict[str, Any]:
+    used: dict[str, str] = {}
     try:
         notes = await call_structured(
             "notes",
             prompts.SYSTEM_NOTES,
             prompts.notes_user_message(state["topic"], state.get("lesson")),
             Notes,
+            used=used,
         )
     except AIError as exc:
         return {**_ai_failure("notes", exc), "notes": None, "notes_reviewed": False}
     return {
         "notes": notes.model_dump(),
         "notes_reviewed": False,
-        "models": {"notes": configured_model("notes")},
+        "models": {"notes": _model_used(used, "notes")},
     }
 
 
@@ -148,6 +183,7 @@ async def write_narration(state: ContentState) -> dict[str, Any]:
     def check(output: NarrationOutput) -> None:
         validate_narration(output.narrations, len(lesson["steps"]))
 
+    used: dict[str, str] = {}
     try:
         output = await call_structured(
             "notes",
@@ -155,23 +191,26 @@ async def write_narration(state: ContentState) -> dict[str, Any]:
             prompts.narration_user_message(lesson),
             NarrationOutput,
             validate=check,
+            used=used,
         )
     except AIError as exc:
         return {**_ai_failure("narration", exc), "narration": None, "narration_reviewed": False}
     return {
         "narration": output.narrations,
         "narration_reviewed": False,
-        "models": {"notes": configured_model("notes")},
+        "models": {"notes": _model_used(used, "notes")},
     }
 
 
 async def write_questions(state: ContentState) -> dict[str, Any]:
+    used: dict[str, str] = {}
     try:
         question_set = await call_structured(
             "quiz",
             prompts.SYSTEM_QUESTIONS,
             prompts.questions_user_message(state["topic"], state.get("lesson")),
             QuestionSet,
+            used=used,
         )
     except AIError as exc:
         return {**_ai_failure("questions", exc), "questions": None, "regen_requested": False}
@@ -179,7 +218,7 @@ async def write_questions(state: ContentState) -> dict[str, Any]:
         "questions": [question.model_dump() for question in question_set.questions],
         "questions_checked": False,
         "regen_requested": False,
-        "models": {"quiz": configured_model("quiz")},
+        "models": {"quiz": _model_used(used, "quiz")},
     }
 
 
@@ -272,7 +311,6 @@ async def check_answers(state: ContentState) -> dict[str, Any]:
         "checks": checks,
         "questions": kept,
         "questions_checked": True,
-        "models": {"quiz": configured_model("quiz")},
     }
     if len(kept) < MIN_QUESTIONS:
         note = f"only {len(kept)} of {len(questions)} questions passed the answer check"
@@ -347,12 +385,14 @@ async def review(state: ContentState) -> dict[str, Any]:
     if not need_notes and not need_narration:
         return {}
     checks = dict(state.get("checks") or {})
+    used: dict[str, str] = {}
     try:
         result = await call_structured(
             "review",
             prompts.SYSTEM_REVIEW,
             prompts.review_user_message(state["topic"], notes, lesson, narration),
             ReviewOutput,
+            used=used,
         )
     except AIError as exc:
         failed = (["notes"] if need_notes else []) + (["narration"] if need_narration else [])
@@ -360,6 +400,7 @@ async def review(state: ContentState) -> dict[str, Any]:
             "failed": failed,
             "ai_failed": failed,
             "errors": [f"review: {exc}"],
+            "ai_errors": [{"part": "review", **describe(exc)}],
             "checks": {**checks, "review": "error"},
         }
 
@@ -369,7 +410,7 @@ async def review(state: ContentState) -> dict[str, Any]:
         "narration_ok": result.narration_ok,
         "issues": result.issues,
     }
-    update: dict[str, Any] = {"checks": checks, "models": {"review": configured_model("review")}}
+    update: dict[str, Any] = {"checks": checks, "models": {"review": _model_used(used, "review")}}
     if need_notes:
         update["notes_reviewed"] = True
         if not result.notes_ok:
@@ -403,6 +444,7 @@ def route(state: ContentState) -> dict[str, Any]:
     if total_failure or final or state.get("retries", 0) >= get_settings().max_retries:
         return {
             "status": "fallback",
+            "reason": _fallback_reason(state),
             "message": "Some checks failed, so the seed fallback was used.",
             "failed": None,
             "redo": [],
@@ -413,6 +455,8 @@ def route(state: ContentState) -> dict[str, Any]:
         "retries": state.get("retries", 0) + 1,
         "failed": None,
         "ai_failed": None,
+        # The errors of this pass only: a part that is redone may now pass.
+        "ai_errors": None,
         "redo": [f"write_{part}" for part in failed if part in applicable],
     }
 
@@ -437,13 +481,24 @@ def save_approved(state: ContentState) -> dict[str, Any]:
 
 
 def save_fallback(state: ContentState) -> dict[str, Any]:
-    outcome = content_service.persist_fallback(state["topic"]["slug"])
+    slug = state["topic"]["slug"]
+    error = first_error(state.get("ai_errors") or [], PARTS + ("review",))
+    if error is not None:
+        logger.warning("content fallback for %s: %s: %s", slug, error["class"], error["message"])
+    else:
+        logger.warning("content fallback for %s: the checks failed (%s)", slug, state.get("reason"))
+    outcome = content_service.persist_fallback(slug)
     message = (
         "Some checks failed, so the seed fallback was saved."
         if outcome == "fallback"
         else "Some checks failed, so the approved content already saved was kept."
     )
-    return {"status": "fallback", "outcome": outcome, "message": message}
+    return {
+        "status": "fallback",
+        "outcome": outcome,
+        "reason": state.get("reason") or "",
+        "message": message,
+    }
 
 
 # --- edges -------------------------------------------------------------------

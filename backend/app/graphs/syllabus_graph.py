@@ -6,10 +6,14 @@
 Every step after extract_topics is plain code. A topic that matches one of the
 four known slugs gets that slug and its tracer; any other topic is kept with
 no tracer. A time plan is added only when a deadline or weekly hours were given.
+
+Saving never deletes. The topics of the newest syllabus are marked active and
+every other topic is marked inactive; its content and progress stay.
 """
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from datetime import date, timedelta
@@ -22,9 +26,12 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.errors import AIError
 from app.llm import prompts
+from app.llm.reasons import log_fallback, reason_code
 from app.llm.retry import call_structured
 from app.models import STUDENT_ID, Syllabus, Topic
 from app.schemas.topics import TopicList
+
+logger = logging.getLogger("app.syllabus")
 
 MAX_SYLLABUS_CHARS = 20_000
 HOURS_PER_TOPIC = 2.0
@@ -57,9 +64,16 @@ _SLUG_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 _UNIT_RE = re.compile(
-    r"^(?:unit|module|chapter|week|section|part)\s*[\dIVXivx]*\s*[:.\-–]?\s*(.*)$",
+    r"^(?:unit|module|chapter|week|section|part)\b\s*(?:\d+|[IVXivx]+)?\s*[:.\-–]?\s*(.*)$",
     re.IGNORECASE,
 )
+
+# A line that opens a course, such as "CS201 Data Structures and Algorithms".
+_COURSE_CODE_RE = re.compile(r"^[A-Za-z]{2,5}[- ]?\d{2,4}\b")
+
+# A part of a line is kept as an unknown topic only when it reads like a title.
+MAX_TOPIC_WORDS = 8
+MAX_TOPIC_CHARS = 80
 
 
 class SyllabusState(TypedDict, total=False):
@@ -72,6 +86,7 @@ class SyllabusState(TypedDict, total=False):
     units: list[dict[str, Any]]
     source: str
     message: str | None
+    reason: str | None
     syllabus_id: int | None
 
 
@@ -88,6 +103,7 @@ def initial_state(
         "units": [],
         "source": "ai",
         "message": None,
+        "reason": None,
         "syllabus_id": None,
     }
 
@@ -108,35 +124,58 @@ def slugify(title: str) -> str:
     return slug[:80] or "topic"
 
 
-def keyword_extract(text: str) -> dict[str, Any]:
-    """Fallback when the AI is unavailable: find the known topics by their names.
+def _topic_key(title: str) -> str:
+    """The slug a title will get, used to spot duplicates."""
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
-    Lines that start with Unit / Module / Chapter / Week start a new unit.
-    If nothing is recognised, the four known topics are returned so the demo
-    still has something to show.
+
+def _is_topic_title(text: str) -> bool:
+    """True when a piece of a line reads like the title of a topic."""
+    return (
+        0 < len(text) <= MAX_TOPIC_CHARS
+        and 0 < len(text.split()) <= MAX_TOPIC_WORDS
+        and ":" not in text
+        and any(char.isalpha() for char in text)
+    )
+
+
+def keyword_extract(text: str) -> dict[str, Any]:
+    """Fallback when the AI is unavailable: read units and topics from the text.
+
+    A line that starts with Unit / Module / Chapter / Week opens a unit. Every
+    other line is split on commas and semicolons. A part that names one of the
+    known topics gets that topic; any other part that reads like a title is
+    kept as a topic of its own, with no tracer. If the text holds no topic at
+    all, the four known topics are returned so the demo still has something
+    to show.
     """
     units: list[dict[str, Any]] = []
     current: dict[str, Any] = {"title": "Topics", "topics": []}
     seen: set[str] = set()
     for raw_line in text.splitlines():
-        line = raw_line.strip(" \t-*•>")
-        if not line:
+        line = re.sub(r"^\d+[.)]\s+", "", raw_line.strip(" \t-*•>"))
+        if not line or line.endswith(":") or _COURSE_CODE_RE.match(line):
             continue
         match = _UNIT_RE.match(line)
-        if match and match.group(1):
+        is_unit = bool(match and match.group(1))
+        if is_unit:
             if current["topics"]:
                 units.append(current)
             heading = match.group(1).split(":")[0].strip() or line
             current = {"title": heading, "topics": []}
             line = match.group(1)
-        for chunk in re.split(r"[,;]", re.sub(r"[-_/]", " ", line.lower())):
-            for slug, pattern in _SLUG_PATTERNS:
-                if slug in seen:
-                    continue
-                if pattern.search(chunk):
+        for part in re.split(r"[,;]", line):
+            part = part.strip()
+            slug = known_slug(part)
+            if slug:
+                if slug not in seen:
                     current["topics"].append({"title": KNOWN_TOPICS[slug], "prerequisites": []})
                     seen.add(slug)
-                    break
+            elif not is_unit and _is_topic_title(part) and _topic_key(part) not in seen:
+                current["topics"].append(
+                    {"title": part[:1].upper() + part[1:], "prerequisites": []}
+                )
+                seen.add(_topic_key(part))
     if current["topics"]:
         units.append(current)
     if not units:
@@ -237,10 +276,15 @@ async def extract_topics(state: SyllabusState) -> dict[str, Any]:
     except AIError as exc:
         if not get_settings().use_seed_fallback:
             raise
+        log_fallback(logger, "syllabus parsing", exc)
         return {
             "extracted": keyword_extract(state["cleaned"]),
             "source": "fallback",
-            "message": f"The AI could not read the syllabus ({exc}), so the known topics were used.",
+            "reason": reason_code(exc),
+            "message": (
+                f"The AI could not read the syllabus ({exc}), "
+                "so the topics were read from the text by name."
+            ),
         }
     return {"extracted": result.model_dump(), "source": "ai"}
 
@@ -271,6 +315,7 @@ def map_slugs(state: SyllabusState) -> dict[str, Any]:
                     "unit_title": unit["title"],
                     "tracer_key": slug if slug in KNOWN_PREREQUISITES else None,
                     "prerequisites": [],
+                    "active": True,
                     "_prerequisites": prerequisites,
                 }
             )
@@ -317,7 +362,11 @@ def plan_time(state: SyllabusState) -> dict[str, Any]:
 
 
 def save_topics(state: SyllabusState) -> dict[str, Any]:
-    """Plain code: replace the topic list. Topics not in this syllabus are removed."""
+    """Plain code: the topics of this syllabus become the active list.
+
+    A topic that is not in it is marked inactive. Its row, content and progress
+    stay, so a shorter syllabus never deletes anything.
+    """
     topics = state.get("topics", [])
     deadline = date.fromisoformat(state["deadline"]) if state.get("deadline") else None
     with SessionLocal() as db:
@@ -343,12 +392,12 @@ def save_topics(state: SyllabusState) -> dict[str, Any]:
                 date.fromisoformat(item["planned_date"]) if item.get("planned_date") else None
             )
             row.syllabus_id = syllabus.id
+            row.active = True
             db.add(row)
             keep.add(item["slug"])
-        db.flush()
         for slug, row in existing.items():
             if slug not in keep:
-                db.delete(row)
+                row.active = False
         db.commit()
         return {"syllabus_id": syllabus.id}
 
