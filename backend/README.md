@@ -519,3 +519,49 @@ file, and replaces the chat model with a fake, so no test calls a real AI.
   study plan, the version history, the AI usage and the reports.
 - **Request size.** Bodies are capped at 256 KB; the syllabus text at 20,000
   characters and a chat message at 1,000 characters.
+
+
+## Supabase configuration and authentication
+
+The backend can connect to Supabase Auth and Supabase PostgreSQL. Copy
+`.env.example` to `.env`, then configure:
+
+```env
+SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+SUPABASE_ANON_KEY=YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY
+DATABASE_URL=YOUR_SUPABASE_POSTGRES_SESSION_POOLER_URI
+```
+
+Find the project URL and publishable/anon key in **Supabase Dashboard →
+Project Settings → API Keys**. Find the PostgreSQL URI in **Connect →
+Connection String → Session Pooler**. Replace only the password placeholder
+with the database password. The application normalizes PostgreSQL URLs to
+the psycopg 3 driver and requires SSL.
+
+A Supabase service-role key is deliberately not used by the auth endpoints.
+Never put a service-role/secret key in frontend configuration or commit
+credentials to Git. Keep the real values only in the ignored local
+`backend/.env` file.
+
+### Authentication API
+
+All endpoints are under `/api/auth`:
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/register` | Create a Supabase Auth account |
+| POST | `/login` | Sign in with email and password |
+| POST | `/refresh` | Exchange a refresh token for a new session |
+| POST | `/logout` | Revoke the current session (Bearer token required) |
+| GET | `/me` | Validate the Bearer token and return the current user |
+
+For protected auth endpoints, send `Authorization: Bearer <access_token>`.
+Supabase Auth owns password hashing, access-token issuance and refresh-token
+rotation. The API validates access tokens against Supabase Auth's `/user`
+endpoint; it does not create a separate application password store.
+
+**Security status:** These routes establish the Supabase Auth integration.
+Before using personal student data in production, remaining backend work must
+bind every student-owned record and query to the authenticated Supabase user
+and add matching database access policies. Do not treat the existing demo
+student records as multi-user isolated yet.
