@@ -56,7 +56,7 @@ jobs:
           CREATE SCHEMA auth;
           CREATE TABLE auth.users (id UUID PRIMARY KEY);
           CREATE FUNCTION auth.uid() RETURNS UUID
-          LANGUAGE sql STABLE AS $ SELECT NULL::UUID $;
+          LANGUAGE sql STABLE AS 'SELECT NULL::UUID';
           SQL
       - name: Validate PostgreSQL migrations
         env:
