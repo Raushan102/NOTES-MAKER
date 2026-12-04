@@ -291,3 +291,46 @@ def test_reordering_unique_units_preserves_topic_identity(client, monkeypatch):
         for unit in second.json()["units"]
     }
     assert second_ids == first_ids
+
+
+def test_historical_structure_does_not_show_content_from_later_syllabus(client, monkeypatch):
+    from app.routes import note_hierarchy
+
+    plans = [
+        NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Unit 1", topics=[NoteTopicPlan(title="Vectors")]),
+        ]),
+        NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Unit 1", topics=[NoteTopicPlan(title="Vectors")]),
+        ]),
+    ]
+    calls = {"count": 0}
+
+    async def versioned_plans(*_args, **_kwargs):
+        result = plans[min(calls["count"], 1)]
+        calls["count"] += 1
+        return result
+
+    monkeypatch.setattr(note_hierarchy, "call_structured", versioned_plans)
+    authenticate(USER_A)
+    note_id = create_note(client)
+    first = client.post(f"/api/notes/{note_id}/syllabus", json={"text": "Version one"})
+    assert first.status_code == 201, first.text
+    topic_id = first.json()["units"][0]["topics"][0]["topic_id"]
+
+    second = client.post(f"/api/notes/{note_id}/syllabus", json={"text": "Version two"})
+    assert second.status_code == 201, second.text
+    saved = client.put(
+        f"/api/notes/{note_id}/topics/{topic_id}/content",
+        json={"expected_version": 0, "content": {"body": "Created for version two"}},
+    )
+    assert saved.status_code == 200, saved.text
+
+    current = client.get(f"/api/notes/{note_id}/structure")
+    historical = client.get(f"/api/notes/{note_id}/structure?version=1")
+    assert current.status_code == 200
+    assert historical.status_code == 200
+    assert current.json()["units"][0]["topics"][0]["content"] == {
+        "body": "Created for version two"
+    }
+    assert historical.json()["units"][0]["topics"][0]["content"] is None
