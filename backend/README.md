@@ -645,3 +645,92 @@ pytest
 The automated tests use temporary SQLite and mocked Supabase calls; they do
 not prove that the real Supabase project, PostgreSQL RLS policies or Postman
 requests work. Those still need a live integration test.
+
+
+## Structured private subject notes
+
+The private note API stores one independent note per authenticated Supabase user. A note can contain multiple syllabus versions, ordered units, nested topics/subtopics, versioned topic content, and per-user reading progress.
+
+### Create a subject note
+
+```http
+POST /api/notes
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+```json
+{
+  "title": "Computer Graphics",
+  "subject": "Computer Graphics",
+  "language": "en",
+  "description": "Semester study notes",
+  "instructions": {
+    "explanation_level": "beginner",
+    "include_examples": true,
+    "include_diagrams": true
+  }
+}
+```
+
+### Add or replace a syllabus version
+
+```http
+POST /api/notes/{note_id}/syllabus
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+```json
+{
+  "text": "Unit 1: Introduction\n- Raster graphics\n- Resolution\nUnit 2: Transformations\n- Translation",
+  "source_type": "pasted_text"
+}
+```
+
+The backend parses the syllabus into a hierarchy. Topics are created with `pending` generation status and no content. Repeated syllabus submissions create new versions; unchanged topics keep their stable topic IDs and existing content. Previous syllabus source text and tree placements remain available.
+
+### Read the structure and history
+
+- `GET /api/notes/{note_id}/structure` — latest successfully parsed syllabus and its nested hierarchy.
+- `GET /api/notes/{note_id}/structure?version=1` — a previous syllabus tree.
+- `GET /api/notes/{note_id}/syllabus-versions` — version summaries.
+- `GET /api/notes/{note_id}/syllabus-versions/{version}` — original source text and saved instruction snapshot.
+- `GET /api/notes/{note_id}/topics/{topic_id}` — one topic and its current content.
+- `GET /api/notes/{note_id}/topics/{topic_id}/versions` — content revision history.
+
+### Save a topic revision
+
+```http
+PUT /api/notes/{note_id}/topics/{topic_id}/content
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+```json
+{
+  "expected_version": 0,
+  "change_source": "user",
+  "change_summary": "Initial notes",
+  "content": {
+    "introduction": "Raster graphics represent images as a grid of pixels.",
+    "sections": [],
+    "important_questions": []
+  }
+}
+```
+
+`expected_version` is required. The backend uses an atomic version check and returns HTTP 409 if another update has already changed the topic. This is the safety mechanism intended for future DOST/MCP edits too.
+
+### Reading progress
+
+- `PUT /api/notes/{note_id}/topics/{topic_id}/reading-progress` — save percentage, status and last section.
+- `GET /api/notes/{note_id}/reading-progress` — list this user's progress for the note.
+
+Reading progress and reading events are stored separately from generated topic content.
+
+### Database migration
+
+For local SQLite development, startup creates the new hierarchy tables automatically. For Supabase PostgreSQL, run `backend/migrations/002_structured_user_notes.sql` in the Supabase SQL Editor **after** `001_user_notes_rls.sql`. The migration adds foreign keys, indexes and row-level security policies for all hierarchy and progress tables.
+
+The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend and per-topic generation workflow are also not connected to the new API yet.

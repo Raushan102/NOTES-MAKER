@@ -363,6 +363,37 @@ def get_note_structure(
     return _structure(db, note, version)
 
 
+
+@router.get("/{note_id}/syllabus-versions/{version}")
+def get_syllabus_version(
+    note_id: int,
+    version: int,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> dict[str, Any]:
+    _owned_note(db, note_id, user["id"])
+    row = db.scalar(
+        select(NoteSyllabusVersion).where(
+            NoteSyllabusVersion.note_id == note_id,
+            NoteSyllabusVersion.version == version,
+        )
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Syllabus version not found.")
+    return {
+        "syllabus_id": row.id,
+        "version": row.version,
+        "raw_text": row.raw_text,
+        "source_type": row.source_type,
+        "source_name": row.source_name,
+        "instructions_snapshot": row.instructions_snapshot,
+        "parse_status": row.parse_status,
+        "parse_error": row.parse_error,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "parsed_at": row.parsed_at.isoformat() if row.parsed_at else None,
+    }
+
+
 @router.get("/{note_id}/syllabus-versions")
 def list_syllabus_versions(
     note_id: int,
@@ -385,6 +416,43 @@ def list_syllabus_versions(
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "parsed_at": row.parsed_at.isoformat() if row.parsed_at else None,
     } for row in rows]
+
+
+
+@router.get("/{note_id}/topics/{topic_id}")
+def get_note_topic(
+    note_id: int,
+    topic_id: int,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> dict[str, Any]:
+    note = _owned_note(db, note_id, user["id"])
+    topic = db.scalar(
+        select(NoteTopic).where(NoteTopic.id == topic_id, NoteTopic.note_id == note_id)
+    )
+    if topic is None:
+        raise HTTPException(status_code=404, detail="Topic not found.")
+    content_row = None
+    if topic.content_version:
+        content_row = db.scalar(
+            select(NoteTopicContentVersion).where(
+                NoteTopicContentVersion.topic_id == topic_id,
+                NoteTopicContentVersion.version == topic.content_version,
+            )
+        )
+    return {
+        "note_id": note.id,
+        "topic_id": topic.id,
+        "title": topic.title,
+        "generation": {
+            "status": topic.generation_status,
+            "content_version": topic.content_version,
+            "error": topic.generation_error,
+            "updated_at": topic.updated_at.isoformat() if topic.updated_at else None,
+        },
+        "content": content_row.content if content_row else None,
+        "instructions": (note.note_data or {}).get("instructions", {}),
+    }
 
 
 @router.put("/{note_id}/topics/{topic_id}/content")

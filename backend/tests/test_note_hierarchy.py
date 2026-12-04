@@ -87,6 +87,13 @@ def test_syllabus_builds_nested_pending_tree_and_reuses_unchanged_topics(client,
     assert reused["topic_id"] == raster_id
     assert reused["generation"]["status"] == "completed"
     assert reused["generation"]["content_version"] == 1
+    historical = client.get(f"/api/notes/{note_id}/structure?version=1")
+    assert historical.status_code == 200
+    assert historical.json()["syllabus"]["version"] == 1
+    assert historical.json()["units"][0]["topics"][0]["topic_id"] == raster_id
+    old_source = client.get(f"/api/notes/{note_id}/syllabus-versions/1")
+    assert old_source.status_code == 200
+    assert "Unit 1: Introduction" in old_source.json()["raw_text"]
 
 
 def test_topic_content_versions_use_compare_and_swap(client, parsed_plan):
