@@ -124,6 +124,11 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("topics", "active", "active BOOLEAN NOT NULL DEFAULT 1"),
     ("jobs", "reason", "reason VARCHAR(40)"),
     ("jobs", "detail", "detail TEXT"),
+    (
+        "note_topic_content_versions",
+        "syllabus_version_id",
+        "syllabus_version_id INTEGER REFERENCES note_syllabus_versions(id) ON DELETE SET NULL",
+    ),
 ]
 
 
