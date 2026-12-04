@@ -58,9 +58,18 @@ def _owned_note(db: Session, note_id: int, owner_id: str) -> UserNote:
     return note
 
 
-def _stable_key(title: str) -> str:
-    """Build a stable, Unicode-safe key so Hindi and other scripts do not collide."""
-    normalized = unicodedata.normalize("NFKC", title).casefold()
+def _stable_key(title: str, scope_key: str | None = None) -> str:
+    """Build a Unicode-safe identity scoped to its unit or parent topic.
+
+    A title alone is not an identity: two units may both contain
+    "Introduction", and two parent topics may both contain "Examples".
+    """
+    normalized_title = unicodedata.normalize("NFKC", title).casefold()
+    normalized_scope = (
+        unicodedata.normalize("NFKC", scope_key).casefold()
+        if scope_key else ""
+    )
+    normalized = f"{normalized_scope}\x1f{normalized_title}" if normalized_scope else normalized_title
     key = re.sub(r"[^\w]+", "-", normalized, flags=re.UNICODE).strip("-_")
     digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
     if not key:
@@ -79,10 +88,11 @@ def _create_placements(
     plans: list[Any],
     existing: dict[str, NoteTopic],
     used_topic_ids: set[int],
+    scope_key: str,
     parent_placement_id: int | None = None,
 ) -> None:
     for position, plan in enumerate(plans, start=1):
-        key = _stable_key(plan.title)
+        key = _stable_key(plan.title, scope_key=scope_key)
         topic = existing.get(key)
         if topic is None:
             topic = NoteTopic(
@@ -120,6 +130,7 @@ def _create_placements(
             plans=plan.subtopics,
             existing=existing,
             used_topic_ids=used_topic_ids,
+            scope_key=topic.stable_key,
             parent_placement_id=placement.id,
         )
 
@@ -362,6 +373,7 @@ async def create_note_syllabus(
             plans=unit_plan.topics,
             existing=existing,
             used_topic_ids=used_topic_ids,
+            scope_key=_stable_key(f"{unit_plan.title} unit {unit_position}"),
         )
     for topic in existing_rows:
         if topic.id not in used_topic_ids:
