@@ -4,10 +4,13 @@ from __future__ import annotations
 from collections.abc import Generator
 from typing import Any
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
+from fastapi import Depends
+
+from app.auth import get_current_user
 
 from app.config import get_settings
 
@@ -87,3 +90,30 @@ def add_missing_columns(target: Engine) -> None:
                 continue
             if column not in {row[1] for row in rows}:
                 connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {definition}")
+
+
+
+def get_user_db(user: dict[str, Any] = Depends(get_current_user)) -> Generator[Session, None, None]:
+    """Request DB session scoped to the authenticated Supabase user.
+
+    On PostgreSQL, switch to Supabase's authenticated role and set the JWT
+    subject claim for this transaction so RLS policies can evaluate auth.uid().
+    SQLite remains available for isolated local tests; application queries
+    still filter every user-owned row by owner_id.
+    """
+    db = SessionLocal()
+    try:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            connection = db.connection()
+            connection.exec_driver_sql("SET LOCAL ROLE authenticated")
+            connection.execute(
+                text("SELECT set_config('request.jwt.claim.sub', :user_id, true)"),
+                {"user_id": user["id"]},
+            )
+            connection.execute(
+                text("SELECT set_config('request.jwt.claims', :claims, true)"),
+                {"claims": __import__("json").dumps({"sub": user["id"], "role": "authenticated"})},
+            )
+        yield db
+    finally:
+        db.close()
