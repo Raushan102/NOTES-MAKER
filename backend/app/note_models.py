@@ -144,11 +144,19 @@ class NoteTopicContentVersion(Base):
             ["note_id", "topic_id"], ["note_topics.note_id", "note_topics.id"],
             ondelete="CASCADE", name="fk_note_content_topic_same_note",
         ),
+        ForeignKeyConstraint(
+            ["note_id", "syllabus_version_id"],
+            ["note_syllabus_versions.note_id", "note_syllabus_versions.id"],
+            ondelete="SET NULL", name="fk_note_content_syllabus_same_note",
+        ),
     )
 
     id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
     topic_id: Mapped[int] = mapped_column(ForeignKey("note_topics.id", ondelete="CASCADE"), index=True)
+    syllabus_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("note_syllabus_versions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     version: Mapped[int] = mapped_column(Integer)
     content: Mapped[dict] = mapped_column(JSON)
     change_source: Mapped[str] = mapped_column(String(20), default="user")
