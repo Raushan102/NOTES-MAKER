@@ -17,6 +17,18 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: backend
@@ -35,3 +47,23 @@ jobs:
         run: python -m compileall -q app
       - name: Run test suite
         run: pytest -v
+      - name: Prepare local Supabase auth schema
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE SCHEMA auth;
+          CREATE TABLE auth.users (id UUID PRIMARY KEY);
+          CREATE FUNCTION auth.uid() RETURNS UUID
+          LANGUAGE sql STABLE AS $ SELECT NULL::UUID $;
+          SQL
+      - name: Validate PostgreSQL migrations
+        env:
+          PGPASSWORD: postgres
+        run: |
+          for migration in migrations/001_user_notes_rls.sql migrations/002_structured_user_notes.sql migrations/003_note_relationship_integrity.sql migrations/004_note_history_and_constraints.sql; do
+            psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$migration"
+          done
+          # Migration 004 is intentionally re-runnable after a partial rollout.
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/004_note_history_and_constraints.sql
