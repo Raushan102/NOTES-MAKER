@@ -1,1 +1,1 @@
-"""Routes. Everything is mounted under /api, returns JSON and needs no login."""
+"""API route modules. Authentication is provided by Supabase Auth."""

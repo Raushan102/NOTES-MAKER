@@ -64,3 +64,19 @@ def test_a_missing_table_is_skipped(tmp_path: Path) -> None:
     add_missing_columns(engine)  # no topics or jobs table yet: nothing to do
     assert columns_of(engine, "topics") == set()
     engine.dispose()
+
+
+def test_supabase_postgres_url_uses_psycopg_and_ssl() -> None:
+    from app.db import _normalize_database_url
+
+    url = _normalize_database_url("postgresql://postgres:password@db.example.supabase.co:5432/postgres")
+    assert url.startswith("postgresql+psycopg://")
+    assert url.endswith("?sslmode=require")
+
+
+def test_supabase_postgres_url_preserves_existing_query_parameters() -> None:
+    from app.db import _normalize_database_url
+
+    url = _normalize_database_url("postgresql://postgres:password@pooler.example:5432/postgres?application_name=notes")
+    assert "postgresql+psycopg://" in url
+    assert "application_name=notes&sslmode=require" in url
