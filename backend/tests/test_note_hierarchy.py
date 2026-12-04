@@ -223,3 +223,71 @@ def test_syllabus_plan_strips_titles_and_rejects_blank_titles():
         NoteSyllabusPlan(units=[
             NoteUnitPlan(title="Unit 1", topics=[NoteTopicPlan(title="   ")])
         ])
+
+
+def test_duplicate_sibling_titles_get_distinct_topic_ids(client, monkeypatch):
+    from app.routes import note_hierarchy
+
+    async def duplicate_siblings(*_args, **_kwargs):
+        return NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Unit A", topics=[
+                NoteTopicPlan(title="Examples"),
+                NoteTopicPlan(title="Examples"),
+            ]),
+            NoteUnitPlan(title="Unit A", topics=[
+                NoteTopicPlan(title="Examples"),
+            ]),
+        ])
+
+    monkeypatch.setattr(note_hierarchy, "call_structured", duplicate_siblings)
+    authenticate(USER_A)
+    note_id = create_note(client)
+    response = client.post(
+        f"/api/notes/{note_id}/syllabus",
+        json={"text": "Repeated examples in separate sections."},
+    )
+    assert response.status_code == 201, response.text
+    ids = [
+        unit["topics"][0]["topic_id"]
+        for unit in response.json()["units"]
+    ]
+    assert len(ids) == 3
+    assert len(set(ids)) == 3
+
+
+def test_reordering_unique_units_preserves_topic_identity(client, monkeypatch):
+    from app.routes import note_hierarchy
+
+    plans = [
+        NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Algebra", topics=[NoteTopicPlan(title="Equations")]),
+            NoteUnitPlan(title="Geometry", topics=[NoteTopicPlan(title="Triangles")]),
+        ]),
+        NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Geometry", topics=[NoteTopicPlan(title="Triangles")]),
+            NoteUnitPlan(title="Algebra", topics=[NoteTopicPlan(title="Equations")]),
+        ]),
+    ]
+    calls = {"count": 0}
+
+    async def reordered(*_args, **_kwargs):
+        result = plans[min(calls["count"], 1)]
+        calls["count"] += 1
+        return result
+
+    monkeypatch.setattr(note_hierarchy, "call_structured", reordered)
+    authenticate(USER_A)
+    note_id = create_note(client)
+    first = client.post(f"/api/notes/{note_id}/syllabus", json={"text": "First structure"})
+    assert first.status_code == 201, first.text
+    first_ids = {
+        unit["title"]: unit["topics"][0]["topic_id"]
+        for unit in first.json()["units"]
+    }
+    second = client.post(f"/api/notes/{note_id}/syllabus", json={"text": "Reordered structure"})
+    assert second.status_code == 201, second.text
+    second_ids = {
+        unit["title"]: unit["topics"][0]["topic_id"]
+        for unit in second.json()["units"]
+    }
+    assert second_ids == first_ids
