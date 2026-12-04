@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import unicodedata
 from typing import Any
@@ -364,7 +365,11 @@ async def create_note_syllabus(
         plan = await call_structured(
             "notes",
             NOTE_SYLLABUS_SYSTEM,
-            prompts.syllabus_user_message(payload.text),
+            (
+                prompts.syllabus_user_message(payload.text)
+                + "\\n\\nSaved note instructions (preferences only; do not change or invent syllabus topics):\\n"
+                + json.dumps(instructions or {}, ensure_ascii=False)
+            ),
             NoteSyllabusPlan,
         )
     except Exception as exc:
