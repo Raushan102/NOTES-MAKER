@@ -588,12 +588,18 @@ All four endpoints require `Authorization: Bearer <access_token>`. Each record
 is assigned the authenticated Supabase user ID by the backend; clients cannot
 choose an owner ID. Queries also filter by owner ID.
 
-After the first backend startup has created the `user_notes` table, run
-`backend/migrations/001_user_notes_rls.sql` in **Supabase Dashboard → SQL
-Editor**. This enables RLS, ties records to `auth.users`, and grants the
-`authenticated` role only the required table operations. For PostgreSQL
-requests, the backend switches to the `authenticated` role and sets the
-verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
+Before starting this backend version against Supabase PostgreSQL, run these
+migration files in order in **Supabase Dashboard → SQL Editor**:
+
+1. `backend/migrations/001_user_notes_rls.sql`
+2. `backend/migrations/002_structured_user_notes.sql`
+3. `backend/migrations/003_note_relationship_integrity.sql`
+
+These migrations create and secure the private-note tables. PostgreSQL startup
+does not create those tables automatically; it checks that migration level 3
+has been recorded and fails closed if the required schema is missing. For
+PostgreSQL requests, the backend switches to the `authenticated` role and sets
+the verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
 
 The existing demo topic, quiz, chat and syllabus routes have not all been
 migrated to per-user ownership yet. The private `/api/notes` API is isolated;
@@ -631,10 +637,11 @@ Start the API:
 uvicorn app.main:app --reload
 ```
 
-The first startup creates the database tables. Then run
-`backend/migrations/001_user_notes_rls.sql` in the Supabase SQL Editor before
-testing private note operations. Keep the API running while using the Postman
-collection.
+For Supabase PostgreSQL, run migrations 001, 002 and 003 in order in the SQL
+Editor before starting this backend version. PostgreSQL startup creates only
+legacy demo tables; private-note tables are migration-managed and startup
+refuses to run if the migration marker is missing. Keep the API running while
+using the Postman collection.
 
 To run the offline automated test suite from the `backend` folder:
 
@@ -734,6 +741,11 @@ Reading progress and reading events are stored separately from generated topic c
 
 ### Database migration
 
-For local SQLite development, startup creates the new hierarchy tables automatically. For Supabase PostgreSQL, run `backend/migrations/002_structured_user_notes.sql` in the Supabase SQL Editor **after** `001_user_notes_rls.sql`. The migration adds foreign keys, indexes and row-level security policies for all hierarchy and progress tables.
+For local SQLite development, startup creates the new hierarchy tables automatically. For Supabase PostgreSQL, run migrations 001, 002 and 003 in order in the
+Supabase SQL Editor. Migration 003 adds composite foreign keys that ensure
+units, topic placements, content revisions and reading progress cannot connect
+records belonging to different notes or syllabus versions. The backend checks
+the migration marker before serving requests. Do not run these migrations
+against a live database until the schema has been reviewed and backed up.
 
 The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend and per-topic generation workflow are also not connected to the new API yet.
