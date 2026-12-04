@@ -295,16 +295,25 @@ def _structure(
         }
     units = db.scalars(
         select(NoteUnit)
-        .where(NoteUnit.syllabus_version_id == syllabus.id)
+        .where(
+            NoteUnit.note_id == note.id,
+            NoteUnit.syllabus_version_id == syllabus.id,
+        )
         .order_by(NoteUnit.position, NoteUnit.id)
     ).all()
     placements = db.scalars(
-        select(NoteTopicPlacement).where(NoteTopicPlacement.syllabus_version_id == syllabus.id)
+        select(NoteTopicPlacement).where(
+            NoteTopicPlacement.note_id == note.id,
+            NoteTopicPlacement.syllabus_version_id == syllabus.id,
+        )
     ).all()
     topic_ids = {row.topic_id for row in placements}
     topics = {
         row.id: row for row in db.scalars(
-            select(NoteTopic).where(NoteTopic.id.in_(topic_ids))
+            select(NoteTopic).where(
+                NoteTopic.id.in_(topic_ids),
+                NoteTopic.note_id == note.id,
+            )
         ).all()
     } if topic_ids else {}
     latest_syllabus = _latest_completed_syllabus(db, note.id)
