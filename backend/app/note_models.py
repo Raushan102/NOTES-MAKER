@@ -147,7 +147,7 @@ class NoteTopicContentVersion(Base):
         ForeignKeyConstraint(
             ["note_id", "syllabus_version_id"],
             ["note_syllabus_versions.note_id", "note_syllabus_versions.id"],
-            ondelete="SET NULL", name="fk_note_content_syllabus_same_note",
+            name="fk_note_content_syllabus_same_note",
         ),
     )
 
