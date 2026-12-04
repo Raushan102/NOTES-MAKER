@@ -335,3 +335,42 @@ def test_historical_structure_does_not_show_content_from_later_syllabus(client, 
         "body": "Created for version two"
     }
     assert historical.json()["units"][0]["topics"][0]["content"] is None
+
+
+def test_unchanged_child_keeps_identity_when_parent_title_changes(client, monkeypatch):
+    from app.routes import note_hierarchy
+
+    plans = [
+        NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Graphics", topics=[
+                NoteTopicPlan(title="Raster Graphics", subtopics=[
+                    NoteTopicPlan(title="Rasterization"),
+                ]),
+            ]),
+        ]),
+        NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Graphics", topics=[
+                NoteTopicPlan(title="Raster Image Representation", subtopics=[
+                    NoteTopicPlan(title="Rasterization"),
+                ]),
+            ]),
+        ]),
+    ]
+    calls = {"count": 0}
+
+    async def renamed_parent(*_args, **_kwargs):
+        result = plans[min(calls["count"], 1)]
+        calls["count"] += 1
+        return result
+
+    monkeypatch.setattr(note_hierarchy, "call_structured", renamed_parent)
+    authenticate(USER_A)
+    note_id = create_note(client)
+    first = client.post(f"/api/notes/{note_id}/syllabus", json={"text": "Original parent"})
+    assert first.status_code == 201, first.text
+    first_child_id = first.json()["units"][0]["topics"][0]["subtopics"][0]["topic_id"]
+
+    second = client.post(f"/api/notes/{note_id}/syllabus", json={"text": "Renamed parent"})
+    assert second.status_code == 201, second.text
+    second_child_id = second.json()["units"][0]["topics"][0]["subtopics"][0]["topic_id"]
+    assert second_child_id == first_child_id
