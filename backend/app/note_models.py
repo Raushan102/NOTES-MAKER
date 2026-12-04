@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text,
+    BigInteger, DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text,
     UniqueConstraint, Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -17,12 +17,14 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 from app.models import utcnow
 
+ID_TYPE = BigInteger().with_variant(Integer, "sqlite")
+
 
 class NoteSyllabusVersion(Base):
     __tablename__ = "note_syllabus_versions"
     __table_args__ = (UniqueConstraint("note_id", "version", name="uq_note_syllabus_version"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
     version: Mapped[int] = mapped_column(Integer)
     raw_text: Mapped[str] = mapped_column(Text)
@@ -39,7 +41,7 @@ class NoteUnit(Base):
     __tablename__ = "note_units"
     __table_args__ = (UniqueConstraint("syllabus_version_id", "position", name="uq_note_unit_position"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
     syllabus_version_id: Mapped[int] = mapped_column(
         ForeignKey("note_syllabus_versions.id", ondelete="CASCADE"), index=True
@@ -55,7 +57,7 @@ class NoteTopic(Base):
     __tablename__ = "note_topics"
     __table_args__ = (UniqueConstraint("note_id", "stable_key", name="uq_note_topic_stable_key"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
     stable_key: Mapped[str] = mapped_column(String(180))
     title: Mapped[str] = mapped_column(String(200))
@@ -78,7 +80,7 @@ class NoteTopicPlacement(Base):
         Index("ix_note_topic_placements_topic", "topic_id"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
     syllabus_version_id: Mapped[int] = mapped_column(
         ForeignKey("note_syllabus_versions.id", ondelete="CASCADE"), index=True
@@ -99,7 +101,7 @@ class NoteTopicContentVersion(Base):
         Index("ix_note_topic_content_history", "topic_id", "version"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
     topic_id: Mapped[int] = mapped_column(ForeignKey("note_topics.id", ondelete="CASCADE"), index=True)
     version: Mapped[int] = mapped_column(Integer)
@@ -118,7 +120,7 @@ class NoteReadingProgress(Base):
         Index("ix_note_reading_progress_owner_note", "owner_id", "note_id"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
     note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
     topic_id: Mapped[int] = mapped_column(ForeignKey("note_topics.id", ondelete="CASCADE"), index=True)
@@ -134,7 +136,7 @@ class NoteReadingEvent(Base):
     __tablename__ = "note_reading_events"
     __table_args__ = (Index("ix_note_reading_events_owner_topic", "owner_id", "topic_id", "created_at"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
     note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
     topic_id: Mapped[int] = mapped_column(ForeignKey("note_topics.id", ondelete="CASCADE"), index=True)
