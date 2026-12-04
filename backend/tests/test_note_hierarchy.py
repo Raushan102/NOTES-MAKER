@@ -248,8 +248,9 @@ def test_duplicate_sibling_titles_get_distinct_topic_ids(client, monkeypatch):
     )
     assert response.status_code == 201, response.text
     ids = [
-        unit["topics"][0]["topic_id"]
+        topic["topic_id"]
         for unit in response.json()["units"]
+        for topic in unit["topics"]
     ]
     assert len(ids) == 3
     assert len(set(ids)) == 3
