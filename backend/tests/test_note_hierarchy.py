@@ -447,3 +447,10 @@ def test_archived_topic_cannot_be_saved_as_current_content(client, monkeypatch):
         json={"expected_version": 0, "content": {"body": "Should not be current"}},
     )
     assert rejected.status_code == 409
+
+
+def test_syllabus_prompt_preserves_repeated_entries():
+    from app.routes.note_hierarchy import NOTE_SYLLABUS_SYSTEM
+
+    assert "preserve repeated topic titles" in NOTE_SYLLABUS_SYSTEM.lower()
+    assert "do not merge separate syllabus entries" in NOTE_SYLLABUS_SYSTEM.lower()
