@@ -9,8 +9,8 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    BigInteger, DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text,
-    UniqueConstraint, Uuid,
+    BigInteger, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint,
+    Index, Integer, JSON, String, Text, UniqueConstraint, Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -22,7 +22,10 @@ ID_TYPE = BigInteger().with_variant(Integer, "sqlite")
 
 class NoteSyllabusVersion(Base):
     __tablename__ = "note_syllabus_versions"
-    __table_args__ = (UniqueConstraint("note_id", "version", name="uq_note_syllabus_version"),)
+    __table_args__ = (
+        UniqueConstraint("note_id", "version", name="uq_note_syllabus_version"),
+        UniqueConstraint("note_id", "id", name="uq_note_syllabus_note_id"),
+    )
 
     id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
@@ -39,7 +42,16 @@ class NoteSyllabusVersion(Base):
 
 class NoteUnit(Base):
     __tablename__ = "note_units"
-    __table_args__ = (UniqueConstraint("syllabus_version_id", "position", name="uq_note_unit_position"),)
+    __table_args__ = (
+        UniqueConstraint("syllabus_version_id", "position", name="uq_note_unit_position"),
+        UniqueConstraint("note_id", "id", name="uq_note_units_note_id"),
+        ForeignKeyConstraint(
+            ["note_id", "syllabus_version_id"],
+            ["note_syllabus_versions.note_id", "note_syllabus_versions.id"],
+            ondelete="CASCADE",
+            name="fk_note_units_version_same_note",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
@@ -55,7 +67,14 @@ class NoteTopic(Base):
     """Stable topic identity; syllabus versions place it in a unit separately."""
 
     __tablename__ = "note_topics"
-    __table_args__ = (UniqueConstraint("note_id", "stable_key", name="uq_note_topic_stable_key"),)
+    __table_args__ = (
+        UniqueConstraint("note_id", "stable_key", name="uq_note_topic_stable_key"),
+        UniqueConstraint("note_id", "id", name="uq_note_topics_note_id"),
+        CheckConstraint(
+            "generation_status IN ('pending', 'queued', 'generating', 'completed', 'failed', 'needs_update', 'archived')",
+            name="ck_note_topics_generation_status",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
@@ -78,6 +97,26 @@ class NoteTopicPlacement(Base):
             name="uq_note_topic_placement_position",
         ),
         Index("ix_note_topic_placements_topic", "topic_id"),
+        UniqueConstraint("id", "note_id", "syllabus_version_id", name="uq_note_topic_placements_identity"),
+        ForeignKeyConstraint(
+            ["note_id", "syllabus_version_id"],
+            ["note_syllabus_versions.note_id", "note_syllabus_versions.id"],
+            ondelete="CASCADE",
+            name="fk_note_placements_version_same_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "unit_id"], ["note_units.note_id", "note_units.id"],
+            ondelete="CASCADE", name="fk_note_placements_unit_same_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "topic_id"], ["note_topics.note_id", "note_topics.id"],
+            ondelete="CASCADE", name="fk_note_placements_topic_same_note",
+        ),
+        ForeignKeyConstraint(
+            ["parent_placement_id", "note_id", "syllabus_version_id"],
+            ["note_topic_placements.id", "note_topic_placements.note_id", "note_topic_placements.syllabus_version_id"],
+            ondelete="CASCADE", name="fk_note_placements_parent_same_version",
+        ),
     )
 
     id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
@@ -99,6 +138,10 @@ class NoteTopicContentVersion(Base):
     __table_args__ = (
         UniqueConstraint("topic_id", "version", name="uq_note_topic_content_version"),
         Index("ix_note_topic_content_history", "topic_id", "version"),
+        ForeignKeyConstraint(
+            ["note_id", "topic_id"], ["note_topics.note_id", "note_topics.id"],
+            ondelete="CASCADE", name="fk_note_content_topic_same_note",
+        ),
     )
 
     id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
@@ -118,6 +161,16 @@ class NoteReadingProgress(Base):
     __table_args__ = (
         UniqueConstraint("owner_id", "topic_id", name="uq_note_reading_owner_topic"),
         Index("ix_note_reading_progress_owner_note", "owner_id", "note_id"),
+        ForeignKeyConstraint(
+            ["note_id", "owner_id"], ["user_notes.id", "user_notes.owner_id"],
+            ondelete="CASCADE", name="fk_note_progress_owner_same_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "topic_id"], ["note_topics.note_id", "note_topics.id"],
+            ondelete="CASCADE", name="fk_note_progress_topic_same_note",
+        ),
+        CheckConstraint("percentage >= 0 AND percentage <= 100", name="ck_note_reading_progress_percentage"),
+        CheckConstraint("status IN ('not_started', 'in_progress', 'completed')", name="ck_note_reading_progress_status"),
     )
 
     id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
@@ -134,7 +187,18 @@ class NoteReadingProgress(Base):
 
 class NoteReadingEvent(Base):
     __tablename__ = "note_reading_events"
-    __table_args__ = (Index("ix_note_reading_events_owner_topic", "owner_id", "topic_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_note_reading_events_owner_topic", "owner_id", "topic_id", "created_at"),
+        ForeignKeyConstraint(
+            ["note_id", "owner_id"], ["user_notes.id", "user_notes.owner_id"],
+            ondelete="CASCADE", name="fk_note_events_owner_same_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "topic_id"], ["note_topics.note_id", "note_topics.id"],
+            ondelete="CASCADE", name="fk_note_events_topic_same_note",
+        ),
+        CheckConstraint("percentage >= 0 AND percentage <= 100", name="ck_note_reading_events_percentage"),
+    )
 
     id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
