@@ -33,11 +33,12 @@ def create_note(
         metadata.setdefault("language", "en")
     note_data["metadata"] = metadata
     stored_instructions = note_data.get("instructions")
-    note_data["instructions"] = dict(
-        payload.instructions or (
+    if payload.instructions is not None:
+        note_data["instructions"] = payload.instructions
+    else:
+        note_data["instructions"] = (
             stored_instructions if isinstance(stored_instructions, dict) else {}
         )
-    )
     note_data.setdefault("schema_version", 1)
     row = UserNote(owner_id=user["id"], title=payload.title, note_data=note_data)
     db.add(row)

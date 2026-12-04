@@ -6,7 +6,7 @@ import re
 import unicodedata
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
@@ -657,6 +657,33 @@ def update_reading_progress(
     db.commit()
     db.refresh(progress)
     return NoteReadingProgressOut.model_validate(progress)
+
+
+@router.get("/{note_id}/reading-events")
+def get_reading_events(
+    note_id: int,
+    limit: int = Query(default=100, ge=1, le=500),
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> list[dict[str, Any]]:
+    _owned_note(db, note_id, user["id"])
+    rows = db.scalars(
+        select(NoteReadingEvent)
+        .where(
+            NoteReadingEvent.note_id == note_id,
+            NoteReadingEvent.owner_id == user["id"],
+        )
+        .order_by(NoteReadingEvent.created_at.desc(), NoteReadingEvent.id.desc())
+        .limit(limit)
+    ).all()
+    return [{
+        "id": row.id,
+        "topic_id": row.topic_id,
+        "event_type": row.event_type,
+        "percentage": row.percentage,
+        "section_id": row.section_id,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
 
 
 @router.get("/{note_id}/reading-progress")

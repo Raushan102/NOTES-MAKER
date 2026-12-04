@@ -130,6 +130,10 @@ def test_reading_progress_is_private_and_evented(client, parsed_plan):
     assert summary["total_topics"] == 5
     assert summary["reading_completed_topics"] == 0
     assert summary["average_reading_percentage"] == 12.0
+    events = client.get(f"/api/notes/{note_id}/reading-events")
+    assert events.status_code == 200
+    assert len(events.json()) == 1
+    assert events.json()[0]["percentage"] == 60
 
     authenticate(USER_B)
     assert client.get(f"/api/notes/{note_id}/structure").status_code == 404

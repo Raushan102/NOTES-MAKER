@@ -13,7 +13,7 @@ class UserNoteCreate(BaseModel):
     subject: str | None = Field(default=None, max_length=160)
     description: str | None = Field(default=None, max_length=1000)
     language: str | None = Field(default=None, min_length=2, max_length=20)
-    instructions: dict[str, Any] = Field(default_factory=dict)
+    instructions: dict[str, Any] | None = None
     note_data: dict[str, Any] = Field(default_factory=dict)
 
 
