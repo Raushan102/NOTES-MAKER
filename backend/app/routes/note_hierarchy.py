@@ -8,7 +8,7 @@ import unicodedata
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -174,6 +174,7 @@ def _topic_tree(
     topics: dict[int, NoteTopic],
     note_id: int,
     syllabus_version_number: int,
+    include_unlinked_content: bool = False,
     parent_id: int | None = None,
 ) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
@@ -188,15 +189,24 @@ def _topic_tree(
         # content revision whose source syllabus is this version or earlier.
         content_row = db.scalar(
             select(NoteTopicContentVersion)
-            .join(
+            .outerjoin(
                 NoteSyllabusVersion,
                 NoteTopicContentVersion.syllabus_version_id == NoteSyllabusVersion.id,
             )
             .where(
                 NoteTopicContentVersion.note_id == note_id,
                 NoteTopicContentVersion.topic_id == topic.id,
-                NoteSyllabusVersion.note_id == note_id,
-                NoteSyllabusVersion.version <= syllabus_version_number,
+                or_(
+                    NoteSyllabusVersion.version <= syllabus_version_number,
+                    (
+                        NoteTopicContentVersion.syllabus_version_id.is_(None)
+                        if include_unlinked_content else False
+                    ),
+                ),
+                or_(
+                    NoteSyllabusVersion.note_id == note_id,
+                    NoteTopicContentVersion.syllabus_version_id.is_(None),
+                ),
             )
             .order_by(NoteTopicContentVersion.version.desc())
             .limit(1)
@@ -213,7 +223,10 @@ def _topic_tree(
                 "updated_at": topic.updated_at.isoformat() if topic.updated_at else None,
             },
             "content": content_row.content if content_row else None,
-            "subtopics": _topic_tree(db, placements, topics, note_id, syllabus_version_number, placement.id),
+            "subtopics": _topic_tree(
+                db, placements, topics, note_id, syllabus_version_number,
+                include_unlinked_content, placement.id
+            ),
         })
     return result
 
@@ -281,6 +294,8 @@ def _structure(
             select(NoteTopic).where(NoteTopic.id.in_(topic_ids))
         ).all()
     } if topic_ids else {}
+    latest_syllabus = _latest_completed_syllabus(db, note.id)
+    include_unlinked_content = latest_syllabus is not None and latest_syllabus.id == syllabus.id
     unit_results = []
     for unit in units:
         unit_placements = [row for row in placements if row.unit_id == unit.id]
@@ -290,7 +305,10 @@ def _structure(
             "title": unit.title,
             "position": unit.position,
             "status": _unit_status(statuses),
-            "topics": _topic_tree(db, unit_placements, topics, note.id, syllabus.version),
+            "topics": _topic_tree(
+                db, unit_placements, topics, note.id, syllabus.version,
+                include_unlinked_content
+            ),
         })
 
     reading_rows = db.scalars(
