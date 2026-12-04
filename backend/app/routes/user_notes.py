@@ -21,7 +21,8 @@ def create_note(
     db: Session = Depends(get_user_db),
 ) -> UserNoteOut:
     note_data = dict(payload.note_data or {})
-    metadata = dict(note_data.get("metadata") or {})
+    metadata_value = note_data.get("metadata")
+    metadata = dict(metadata_value) if isinstance(metadata_value, dict) else {}
     if payload.subject is not None:
         metadata["subject"] = payload.subject
     if payload.description is not None:
@@ -31,7 +32,12 @@ def create_note(
     else:
         metadata.setdefault("language", "en")
     note_data["metadata"] = metadata
-    note_data["instructions"] = dict(payload.instructions or note_data.get("instructions") or {})
+    stored_instructions = note_data.get("instructions")
+    note_data["instructions"] = dict(
+        payload.instructions or (
+            stored_instructions if isinstance(stored_instructions, dict) else {}
+        )
+    )
     note_data.setdefault("schema_version", 1)
     row = UserNote(owner_id=user["id"], title=payload.title, note_data=note_data)
     db.add(row)
@@ -91,7 +97,8 @@ def update_note(
         row.title = updates["title"]
 
     note_data = dict(row.note_data or {})
-    metadata = dict(note_data.get("metadata") or {})
+    metadata_value = note_data.get("metadata")
+    metadata = dict(metadata_value) if isinstance(metadata_value, dict) else {}
     for field in ("subject", "description", "language"):
         if field in updates:
             if updates[field] is None:

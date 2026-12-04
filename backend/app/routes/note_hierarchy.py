@@ -271,7 +271,10 @@ async def create_note_syllabus(
         select(func.max(NoteSyllabusVersion.version)).where(NoteSyllabusVersion.note_id == note_id)
     ) or 0
     note_data = dict(note.note_data or {})
-    instructions = payload.instructions if payload.instructions is not None else note_data.get("instructions", {})
+    stored_instructions = note_data.get("instructions")
+    instructions = payload.instructions if payload.instructions is not None else (
+        stored_instructions if isinstance(stored_instructions, dict) else {}
+    )
     version = NoteSyllabusVersion(
         note_id=note_id,
         version=latest_version + 1,
@@ -327,7 +330,8 @@ async def create_note_syllabus(
     if payload.instructions is not None:
         note_data["instructions"] = payload.instructions
     note_data.setdefault("schema_version", 1)
-    note_data.setdefault("metadata", {})
+    if not isinstance(note_data.get("metadata"), dict):
+        note_data["metadata"] = {}
     note.note_data = note_data
     version.parse_status = "completed"
     version.parse_error = None
@@ -443,9 +447,11 @@ def save_topic_content(
         )
 
     syllabus = _latest_completed_syllabus(db, note_id)
-    instructions = (note.note_data or {}).get("instructions") or (
-        syllabus.instructions_snapshot if syllabus else {}
-    )
+    note_data = note.note_data or {}
+    if isinstance(note_data.get("instructions"), dict):
+        instructions = note_data["instructions"]
+    else:
+        instructions = syllabus.instructions_snapshot if syllabus else {}
     row = NoteTopicContentVersion(
         note_id=note_id,
         topic_id=topic_id,
