@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -56,6 +57,22 @@ class NoteSyllabusCreate(BaseModel):
     source_type: Literal["pasted_text"] = "pasted_text"
     source_name: str | None = Field(default=None, max_length=255)
     instructions: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def validate_instruction_size(self) -> "NoteSyllabusCreate":
+        if self.instructions is not None:
+            try:
+                encoded = json.dumps(
+                    self.instructions,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                )
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Instructions must contain valid JSON values.") from exc
+            if len(encoded) > 10_000:
+                raise ValueError("Saved note instructions cannot exceed 10,000 characters.")
+        return self
 
 
 class NoteContentUpdate(BaseModel):
