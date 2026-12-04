@@ -15,4 +15,5 @@ httpx==0.28.1
 email-validator==2.2.0
 psycopg[binary]==3.2.9
 httpx2==2.17.1
+opentelemetry-api==1.45.3  # FastAPI 0.165.x expects the positional get_logger API; 1.46 changes it
 pytest==9.2.0
