@@ -223,7 +223,10 @@ class UserNote(Base):
     """A private JSON note document owned by one Supabase Auth user."""
 
     __tablename__ = "user_notes"
-    __table_args__ = (Index("ix_user_notes_owner_created", "owner_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_user_notes_owner_created", "owner_id", "created_at"),
+        UniqueConstraint("id", "owner_id", name="uq_user_notes_id_owner"),
+    )
 
     id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
