@@ -1,5 +1,4 @@
-"""SQLite engine, session factory and table creation."""
-
+"""SQLAlchemy engine, session factory and table creation (SQLite or Supabase PostgreSQL)."""
 from __future__ import annotations
 
 from collections.abc import Generator
@@ -17,38 +16,45 @@ class Base(DeclarativeBase):
     """Base class for every ORM model."""
 
 
+def _normalize_database_url(url: str) -> str:
+    """Use psycopg 3 for Supabase PostgreSQL URLs; preserve SQLite URLs."""
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    if url.startswith("postgresql+psycopg://") and "sslmode=" not in url:
+        url += ("&" if "?" in url else "?") + "sslmode=require"
+    return url
+
+
 def _engine_options(url: str) -> dict[str, Any]:
     if not url.startswith("sqlite"):
-        return {}
+        return {"pool_pre_ping": True, "pool_recycle": 300}
     options: dict[str, Any] = {"connect_args": {"check_same_thread": False, "timeout": 30}}
-    # An in-memory database only lives as long as its connection, so every
-    # session has to share the same one.
     if ":memory:" in url or url.endswith("sqlite://"):
         options["poolclass"] = StaticPool
     return options
 
 
 settings = get_settings()
-engine: Engine = create_engine(settings.database_url, **_engine_options(settings.database_url))
-
+database_url = _normalize_database_url(settings.database_url)
+engine: Engine = create_engine(database_url, **_engine_options(database_url))
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
 @event.listens_for(engine, "connect")
 def _configure_sqlite(dbapi_connection: Any, _record: Any) -> None:
+    if engine.dialect.name != "sqlite":
+        return
     cursor = dbapi_connection.cursor()
     try:
         cursor.execute("PRAGMA foreign_keys=ON")
-        # WAL lets the background generation job write while requests read.
         cursor.execute("PRAGMA journal_mode=WAL")
-    except Exception:  # pragma: no cover - only for non-SQLite engines
-        pass
     finally:
         cursor.close()
 
 
 def get_db() -> Generator[Session, None, None]:
-    """FastAPI dependency: one session per request."""
     db = SessionLocal()
     try:
         yield db
@@ -57,15 +63,12 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def init_db() -> None:
-    """Create every table that does not exist yet and add columns an old file lacks."""
-    import app.models  # noqa: F401  (import registers the models on Base)
+    import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
     add_missing_columns(engine)
 
 
-# Columns added after the first release: (table, column, ALTER TABLE definition).
-# An existing SQLite file is updated in place, so nobody has to delete it.
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("topics", "active", "active BOOLEAN NOT NULL DEFAULT 1"),
     ("jobs", "reason", "reason VARCHAR(40)"),
@@ -74,13 +77,13 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
 
 
 def add_missing_columns(target: Engine) -> None:
-    """Add a column to an existing SQLite table when it is not there yet."""
+    """Add legacy SQLite columns without deleting the existing local database."""
     if target.dialect.name != "sqlite":
         return
     with target.begin() as connection:
         for table, column, definition in ADDED_COLUMNS:
             rows = connection.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
-            if not rows:  # the table does not exist yet
+            if not rows:
                 continue
             if column not in {row[1] for row in rows}:
                 connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {definition}")
