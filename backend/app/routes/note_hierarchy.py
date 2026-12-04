@@ -508,10 +508,7 @@ async def create_note_syllabus(
 
         if payload.instructions is not None:
             note_data["instructions"] = payload.instructions
-        note_data.setdefault("schema_version", 1)
-        if not isinstance(note_data.get("metadata"), dict):
-            note_data["metadata"] = {}
-        note.note_data = note_data
+            note.note_data = note_data
         version.parse_status = "completed"
         version.parse_error = None
         version.parsed_at = utcnow()
