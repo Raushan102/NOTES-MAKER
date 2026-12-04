@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
@@ -358,7 +359,14 @@ async def create_note_syllabus(
         parse_status="parsing",
     )
     db.add(version)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Another syllabus update was submitted at the same time. Please retry.",
+        ) from exc
     db.refresh(version)
 
     try:
@@ -378,52 +386,69 @@ async def create_note_syllabus(
         db.commit()
         raise
 
-    existing_rows = db.scalars(select(NoteTopic).where(NoteTopic.note_id == note_id)).all()
-    existing = {row.stable_key: row for row in existing_rows}
-    used_topic_ids: set[int] = set()
-    unit_occurrences: dict[str, int] = {}
-    for unit_position, unit_plan in enumerate(plan.units, start=1):
-        normalized_unit_title = unicodedata.normalize("NFKC", unit_plan.title).casefold()
-        unit_occurrences[normalized_unit_title] = unit_occurrences.get(normalized_unit_title, 0) + 1
-        unit_occurrence = unit_occurrences[normalized_unit_title]
-        unit_scope = _stable_key(unit_plan.title)
-        if unit_occurrence > 1:
-            unit_scope = f"{unit_scope}#duplicate:{unit_occurrence}"
-        unit = NoteUnit(
-            note_id=note_id,
-            syllabus_version_id=version.id,
-            title=unit_plan.title,
-            position=unit_position,
-        )
-        db.add(unit)
-        db.flush()
-        _create_placements(
-            db,
-            note_id=note_id,
-            syllabus_version_id=version.id,
-            unit_id=unit.id,
-            plans=unit_plan.topics,
-            existing=existing,
-            used_topic_ids=used_topic_ids,
-            # Unit position is presentation order, not identity. Reordering
-            # uniquely named units must not regenerate every topic inside them.
-            scope_key=unit_scope,
-        )
-    for topic in existing_rows:
-        if topic.id not in used_topic_ids:
-            topic.generation_status = "archived"
-            topic.updated_at = utcnow()
+    try:
+        existing_rows = db.scalars(select(NoteTopic).where(NoteTopic.note_id == note_id)).all()
+        existing = {row.stable_key: row for row in existing_rows}
+        used_topic_ids: set[int] = set()
+        unit_occurrences: dict[str, int] = {}
+        for unit_position, unit_plan in enumerate(plan.units, start=1):
+            normalized_unit_title = unicodedata.normalize("NFKC", unit_plan.title).casefold()
+            unit_occurrences[normalized_unit_title] = unit_occurrences.get(normalized_unit_title, 0) + 1
+            unit_occurrence = unit_occurrences[normalized_unit_title]
+            unit_scope = _stable_key(unit_plan.title)
+            if unit_occurrence > 1:
+                unit_scope = f"{unit_scope}#duplicate:{unit_occurrence}"
+            unit = NoteUnit(
+                note_id=note_id,
+                syllabus_version_id=version.id,
+                title=unit_plan.title,
+                position=unit_position,
+            )
+            db.add(unit)
+            db.flush()
+            _create_placements(
+                db,
+                note_id=note_id,
+                syllabus_version_id=version.id,
+                unit_id=unit.id,
+                plans=unit_plan.topics,
+                existing=existing,
+                used_topic_ids=used_topic_ids,
+                # Unit position is presentation order, not identity. Reordering
+                # uniquely named units must not regenerate every topic inside them.
+                scope_key=unit_scope,
+            )
+        for topic in existing_rows:
+            if topic.id not in used_topic_ids:
+                topic.generation_status = "archived"
+                topic.updated_at = utcnow()
 
-    if payload.instructions is not None:
-        note_data["instructions"] = payload.instructions
-    note_data.setdefault("schema_version", 1)
-    if not isinstance(note_data.get("metadata"), dict):
-        note_data["metadata"] = {}
-    note.note_data = note_data
-    version.parse_status = "completed"
-    version.parse_error = None
-    version.parsed_at = utcnow()
-    db.commit()
+        if payload.instructions is not None:
+            note_data["instructions"] = payload.instructions
+        note_data.setdefault("schema_version", 1)
+        if not isinstance(note_data.get("metadata"), dict):
+            note_data["metadata"] = {}
+        note.note_data = note_data
+        version.parse_status = "completed"
+        version.parse_error = None
+        version.parsed_at = utcnow()
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        failed_version = db.scalar(
+            select(NoteSyllabusVersion).where(
+                NoteSyllabusVersion.id == version.id,
+                NoteSyllabusVersion.note_id == note_id,
+            )
+        )
+        if failed_version is not None:
+            failed_version.parse_status = "failed"
+            failed_version.parse_error = (
+                "Unable to save parsed syllabus hierarchy: "
+                + str(exc)[:900]
+            )
+            db.commit()
+        raise
     return _structure(db, note)
 
 
