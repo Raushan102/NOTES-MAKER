@@ -40,7 +40,7 @@ def test_register_returns_supabase_session(client, monkeypatch):
 
 def test_register_email_confirmation_required(client, monkeypatch):
     async def fake_request(*args, **kwargs):
-        return {"user": {"id": "user-456", "email": "confirm@example.com"}}
+        return {"id": "user-456", "email": "confirm@example.com", "role": "authenticated"}
 
     monkeypatch.setattr("app.routes.auth.supabase_auth_request", fake_request)
     response = client.post("/api/auth/register", json={
