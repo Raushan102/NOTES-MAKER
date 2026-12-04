@@ -364,7 +364,14 @@ async def create_note_syllabus(
     existing_rows = db.scalars(select(NoteTopic).where(NoteTopic.note_id == note_id)).all()
     existing = {row.stable_key: row for row in existing_rows}
     used_topic_ids: set[int] = set()
+    unit_occurrences: dict[str, int] = {}
     for unit_position, unit_plan in enumerate(plan.units, start=1):
+        normalized_unit_title = unicodedata.normalize("NFKC", unit_plan.title).casefold()
+        unit_occurrences[normalized_unit_title] = unit_occurrences.get(normalized_unit_title, 0) + 1
+        unit_occurrence = unit_occurrences[normalized_unit_title]
+        unit_scope = _stable_key(unit_plan.title)
+        if unit_occurrence > 1:
+            unit_scope = f"{unit_scope}#duplicate:{unit_occurrence}"
         unit = NoteUnit(
             note_id=note_id,
             syllabus_version_id=version.id,
@@ -383,7 +390,7 @@ async def create_note_syllabus(
             used_topic_ids=used_topic_ids,
             # Unit position is presentation order, not identity. Reordering
             # uniquely named units must not regenerate every topic inside them.
-            scope_key=_stable_key(unit_plan.title),
+            scope_key=unit_scope,
         )
     for topic in existing_rows:
         if topic.id not in used_topic_ids:
