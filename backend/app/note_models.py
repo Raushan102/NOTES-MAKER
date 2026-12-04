@@ -45,6 +45,7 @@ class NoteUnit(Base):
     __table_args__ = (
         UniqueConstraint("syllabus_version_id", "position", name="uq_note_unit_position"),
         UniqueConstraint("note_id", "id", name="uq_note_units_note_id"),
+        UniqueConstraint("note_id", "id", "syllabus_version_id", name="uq_note_units_version_identity"),
         ForeignKeyConstraint(
             ["note_id", "syllabus_version_id"],
             ["note_syllabus_versions.note_id", "note_syllabus_versions.id"],
@@ -97,7 +98,7 @@ class NoteTopicPlacement(Base):
             name="uq_note_topic_placement_position",
         ),
         Index("ix_note_topic_placements_topic", "topic_id"),
-        UniqueConstraint("id", "note_id", "syllabus_version_id", name="uq_note_topic_placements_identity"),
+        UniqueConstraint("id", "note_id", "syllabus_version_id", "unit_id", name="uq_note_topic_placements_identity"),
         ForeignKeyConstraint(
             ["note_id", "syllabus_version_id"],
             ["note_syllabus_versions.note_id", "note_syllabus_versions.id"],
@@ -105,16 +106,17 @@ class NoteTopicPlacement(Base):
             name="fk_note_placements_version_same_note",
         ),
         ForeignKeyConstraint(
-            ["note_id", "unit_id"], ["note_units.note_id", "note_units.id"],
-            ondelete="CASCADE", name="fk_note_placements_unit_same_note",
+            ["note_id", "unit_id", "syllabus_version_id"],
+            ["note_units.note_id", "note_units.id", "note_units.syllabus_version_id"],
+            ondelete="CASCADE", name="fk_note_placements_unit_same_version",
         ),
         ForeignKeyConstraint(
             ["note_id", "topic_id"], ["note_topics.note_id", "note_topics.id"],
             ondelete="CASCADE", name="fk_note_placements_topic_same_note",
         ),
         ForeignKeyConstraint(
-            ["parent_placement_id", "note_id", "syllabus_version_id"],
-            ["note_topic_placements.id", "note_topic_placements.note_id", "note_topic_placements.syllabus_version_id"],
+            ["parent_placement_id", "note_id", "syllabus_version_id", "unit_id"],
+            ["note_topic_placements.id", "note_topic_placements.note_id", "note_topic_placements.syllabus_version_id", "note_topic_placements.unit_id"],
             ondelete="CASCADE", name="fk_note_placements_parent_same_version",
         ),
     )
