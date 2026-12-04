@@ -592,3 +592,12 @@ verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
 The existing demo topic, quiz, chat and syllabus routes have not all been
 migrated to per-user ownership yet. The private `/api/notes` API is isolated;
 do not treat the rest of the demo data model as fully multi-user secure yet.
+
+
+### Postman testing
+
+Import `postman/NOTES-MAKER-Supabase-Auth.postman_collection.json` into
+Postman. Set the collection variables `email` and `password`, start the API,
+then run Register (or Login if email confirmation is enabled), Current user,
+Create note, List my notes, Get note by ID and Delete note. The collection
+stores the access and refresh tokens from successful authentication responses.
