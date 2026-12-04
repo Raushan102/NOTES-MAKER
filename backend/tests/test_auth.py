@@ -93,7 +93,7 @@ def test_invalid_login_returns_401(client, monkeypatch):
 def test_refresh_rotates_tokens(client, monkeypatch):
     async def fake_request(method, path, *, payload=None, access_token=None):
         assert path == "/token?grant_type=refresh_token"
-        assert payload["refresh_token"] == "old-refresh-token"
+        assert payload["refresh_token"] == "old-refresh-token-with-extra-length"
         return {
             "access_token": "rotated-access",
             "refresh_token": "rotated-refresh",
@@ -101,7 +101,7 @@ def test_refresh_rotates_tokens(client, monkeypatch):
         }
 
     monkeypatch.setattr("app.routes.auth.supabase_auth_request", fake_request)
-    response = client.post("/api/auth/refresh", json={"refresh_token": "old-refresh-token"})
+    response = client.post("/api/auth/refresh", json={"refresh_token": "old-refresh-token-with-extra-length"})
     assert response.status_code == 200
     assert response.json()["refresh_token"] == "rotated-refresh"
 
