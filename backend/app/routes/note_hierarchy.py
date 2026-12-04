@@ -89,6 +89,7 @@ def _create_placements(
     unit_id: int,
     plans: list[Any],
     existing: dict[str, NoteTopic],
+    existing_by_title: dict[str, list[NoteTopic]],
     used_topic_ids: set[int],
     scope_key: str,
     parent_placement_id: int | None = None,
@@ -104,6 +105,15 @@ def _create_placements(
         identity_scope = scope_key if occurrence == 1 else f"{scope_key}#duplicate:{occurrence}"
         key = _stable_key(plan.title, scope_key=identity_scope)
         topic = existing.get(key)
+        if topic is None:
+            # A parent or unit may be renamed while a uniquely named child
+            # remains unchanged. Reuse that topic only when its title has one
+            # unambiguous historical candidate and it has not already been
+            # assigned in this new tree.
+            candidates = existing_by_title.get(normalized_title, [])
+            available = [row for row in candidates if row.id not in used_topic_ids]
+            if len(available) == 1:
+                topic = available[0]
         if topic is None:
             topic = NoteTopic(
                 note_id=note_id,
@@ -139,6 +149,7 @@ def _create_placements(
             unit_id=unit_id,
             plans=plan.subtopics,
             existing=existing,
+            existing_by_title=existing_by_title,
             used_topic_ids=used_topic_ids,
             scope_key=topic.stable_key,
             parent_placement_id=placement.id,
@@ -389,6 +400,10 @@ async def create_note_syllabus(
     try:
         existing_rows = db.scalars(select(NoteTopic).where(NoteTopic.note_id == note_id)).all()
         existing = {row.stable_key: row for row in existing_rows}
+        existing_by_title: dict[str, list[NoteTopic]] = {}
+        for row in existing_rows:
+            normalized = unicodedata.normalize("NFKC", row.title).casefold()
+            existing_by_title.setdefault(normalized, []).append(row)
         used_topic_ids: set[int] = set()
         unit_occurrences: dict[str, int] = {}
         for unit_position, unit_plan in enumerate(plan.units, start=1):
@@ -413,6 +428,7 @@ async def create_note_syllabus(
                 unit_id=unit.id,
                 plans=unit_plan.topics,
                 existing=existing,
+                existing_by_title=existing_by_title,
                 used_topic_ids=used_topic_ids,
                 # Unit position is presentation order, not identity. Reordering
                 # uniquely named units must not regenerate every topic inside them.
