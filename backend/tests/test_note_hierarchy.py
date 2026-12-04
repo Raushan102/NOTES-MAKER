@@ -186,3 +186,40 @@ def test_stable_topic_keys_support_non_latin_titles():
     assert _stable_key("Examples", scope_key="topic:raster") != _stable_key(
         "Examples", scope_key="topic:vector"
     )
+
+
+
+def test_reading_progress_rejects_inconsistent_status_percentage():
+    from pydantic import ValidationError
+    from app.schemas.note_hierarchy import NoteReadingProgressUpdate
+
+    with pytest.raises(ValidationError):
+        NoteReadingProgressUpdate(percentage=45, status="completed")
+    with pytest.raises(ValidationError):
+        NoteReadingProgressUpdate(percentage=20, status="not_started")
+    with pytest.raises(ValidationError):
+        NoteReadingProgressUpdate(percentage=100, status="in_progress")
+
+
+def test_reading_progress_accepts_consistent_status_percentage():
+    from app.schemas.note_hierarchy import NoteReadingProgressUpdate
+
+    assert NoteReadingProgressUpdate(percentage=0, status="not_started")
+    assert NoteReadingProgressUpdate(percentage=45, status="in_progress")
+    assert NoteReadingProgressUpdate(percentage=100, status="completed")
+    # Status may be omitted because the route derives it from the percentage.
+    assert NoteReadingProgressUpdate(percentage=100, status=None)
+
+
+def test_syllabus_plan_strips_titles_and_rejects_blank_titles():
+    from pydantic import ValidationError
+
+    plan = NoteSyllabusPlan(units=[
+        NoteUnitPlan(title=" Unit 1 ", topics=[NoteTopicPlan(title=" Raster ")])
+    ])
+    assert plan.units[0].title == "Unit 1"
+    assert plan.units[0].topics[0].title == "Raster"
+    with pytest.raises(ValidationError):
+        NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Unit 1", topics=[NoteTopicPlan(title="   ")])
+        ])
