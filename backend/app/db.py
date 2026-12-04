@@ -1,6 +1,7 @@
 """SQLAlchemy engine, session factory and table creation (SQLite or Supabase PostgreSQL)."""
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from typing import Any
 
@@ -112,7 +113,7 @@ def get_user_db(user: dict[str, Any] = Depends(get_current_user)) -> Generator[S
             )
             connection.execute(
                 text("SELECT set_config('request.jwt.claims', :claims, true)"),
-                {"claims": __import__("json").dumps({"sub": user["id"], "role": "authenticated"})},
+                {"claims": json.dumps({"sub": user["id"], "role": "authenticated"})},
             )
         yield db
     finally:
