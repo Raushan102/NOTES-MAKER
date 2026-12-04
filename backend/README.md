@@ -743,11 +743,13 @@ Reading progress and reading events are stored separately from generated topic c
 
 ### Database migration
 
-For local SQLite development, startup creates the new hierarchy tables automatically. For Supabase PostgreSQL, run migrations 001, 002 and 003 in order in the
+For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001, 002, 003 and 004 in order in the
 Supabase SQL Editor. Migration 003 adds composite foreign keys that ensure
 units, topic placements, content revisions and reading progress cannot connect
-records belonging to different notes or syllabus versions. The backend checks
-the migration marker before serving requests. Do not run these migrations
-against a live database until the schema has been reviewed and backed up.
+records belonging to different notes or syllabus versions. Migration 004 links
+content revisions to the syllabus version that produced them and adds unique
+position constraints for root and nested topics. The backend checks migration
+level 4 before serving requests. Do not run these migrations against a live
+database until the schema has been reviewed and backed up.
 
 The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend and per-topic generation workflow are also not connected to the new API yet.
