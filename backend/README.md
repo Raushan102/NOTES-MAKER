@@ -84,8 +84,11 @@ so it can never disagree with the tracer.
 
 ## API
 
-Base URL: `http://localhost:8000/api`. There is no login; everything belongs to
-the single student `demo`. Interactive docs are at http://localhost:8000/docs.
+Base URL: `http://localhost:8000/api`. The legacy syllabus, topic, quiz, chat
+and performance endpoints below still use the shared demo student and are not
+yet protected by login. Supabase authentication and private per-user JSON
+storage are documented in the Supabase section below. Interactive docs are at
+http://localhost:8000/docs.
 
 Errors look like `{"detail": "...", "code": "..."}`.
 
@@ -431,7 +434,7 @@ backend/
   app/
     main.py            FastAPI app, CORS, error handling
     config.py          settings from the environment
-    db.py              SQLite engine and sessions
+    db.py              SQLite/PostgreSQL engine and sessions
     models.py          tables
     errors.py          application errors and their status codes
     sse.py             server-sent event helper
@@ -462,8 +465,11 @@ file, and replaces the chat model with a fake, so no test calls a real AI.
 
 ## Assumptions
 
-- **One student.** No login; every row belongs to `demo`. Rate limits are kept
-  in memory and reset when the server restarts.
+- **Legacy demo data is still single-student.** The syllabus, topic, quiz,
+  chat, test and performance features still use the shared `demo` identity.
+  Supabase Auth and the new `/api/notes` endpoints are separate additions;
+  existing demo routes must be migrated before multi-user production use.
+  Rate limits are kept in memory and reset when the server restarts.
 - **Four animated topics.** Only linear search, binary search, bubble sort and
   BST insert with in-order traversal have tracers. Other topics from a syllabus
   are stored and get notes and a quiz, but no animation. Each tracer runs its
@@ -601,3 +607,41 @@ Postman. Set the collection variables `email` and `password`, start the API,
 then run Register (or Login if email confirmation is enabled), Current user,
 Create note, List my notes, Get note by ID and Delete note. The collection
 stores the access and refresh tokens from successful authentication responses.
+
+
+## Windows PowerShell setup (Supabase branch)
+
+Run these commands from the repository root after checking out
+`feature/supabase-auth`:
+
+```powershell
+cd backend
+py -3.11 -m venv .venv
+.\\.venv\\Scripts\\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+Make sure your private `backend/.env` contains the Supabase values shown in
+`.env.example`. Do not paste the file or its secrets into chat or commit it.
+
+Start the API:
+
+```powershell
+uvicorn app.main:app --reload
+```
+
+The first startup creates the database tables. Then run
+`backend/migrations/001_user_notes_rls.sql` in the Supabase SQL Editor before
+testing private note operations. Keep the API running while using the Postman
+collection.
+
+To run the offline automated test suite from the `backend` folder:
+
+```powershell
+pytest
+```
+
+The automated tests use temporary SQLite and mocked Supabase calls; they do
+not prove that the real Supabase project, PostgreSQL RLS policies or Postman
+requests work. Those still need a live integration test.
