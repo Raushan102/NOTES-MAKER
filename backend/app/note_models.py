@@ -107,7 +107,7 @@ class NoteTopicContentVersion(Base):
     change_source: Mapped[str] = mapped_column(String(20), default="user")
     change_summary: Mapped[str | None] = mapped_column(String(500), nullable=True)
     instructions_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
-    changed_by: Mapped[str] = mapped_column(String(36))
+    changed_by: Mapped[str] = mapped_column(Uuid(as_uuid=False))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

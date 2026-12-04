@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class NoteTopicPlan(BaseModel):
@@ -25,6 +25,25 @@ class NoteSyllabusPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     units: list[NoteUnitPlan] = Field(min_length=1, max_length=30)
+
+    @model_validator(mode="after")
+    def validate_tree_size(self) -> "NoteSyllabusPlan":
+        total = 0
+
+        def visit(topic: NoteTopicPlan, depth: int) -> None:
+            nonlocal total
+            total += 1
+            if depth > 5:
+                raise ValueError("Syllabus topic nesting cannot exceed five levels.")
+            if total > 500:
+                raise ValueError("A syllabus cannot contain more than 500 topics and subtopics.")
+            for child in topic.subtopics:
+                visit(child, depth + 1)
+
+        for unit in self.units:
+            for topic in unit.topics:
+                visit(topic, 1)
+        return self
 
 
 NoteTopicPlan.model_rebuild()
