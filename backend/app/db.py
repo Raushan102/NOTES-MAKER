@@ -87,6 +87,7 @@ def init_db() -> None:
             "note_topic_content_versions",
             "note_reading_progress",
             "note_reading_events",
+            "note_schema_migrations",
         }
         legacy_tables = [
             table for table in Base.metadata.sorted_tables
@@ -105,6 +106,15 @@ def init_db() -> None:
                 "The Supabase database is missing migration-managed tables: "
                 f"{names}. Apply migrations 001, 002 and 003 before starting "
                 "this backend version."
+            )
+        with engine.connect() as connection:
+            migration_version = connection.execute(
+                text("SELECT COALESCE(MAX(version), 0) FROM public.note_schema_migrations")
+            ).scalar_one()
+        if migration_version < 3:
+            raise RuntimeError(
+                "The Supabase structured-notes schema is outdated. "
+                "Apply migrations 001, 002 and 003 before starting this backend version."
             )
 
     add_missing_columns(engine)
