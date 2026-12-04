@@ -405,3 +405,11 @@ def test_saved_instructions_are_included_in_syllabus_parse_context(client, monke
     assert response.status_code == 201, response.text
     assert '"language": "Hindi"' in captured["user_message"]
     assert '"explanation_style": "simple"' in captured["user_message"]
+
+
+def test_syllabus_instructions_are_size_limited():
+    from pydantic import ValidationError
+    from app.schemas.note_hierarchy import NoteSyllabusCreate
+
+    with pytest.raises(ValidationError):
+        NoteSyllabusCreate(text="Unit 1", instructions={"style": "x" * 10_001})
