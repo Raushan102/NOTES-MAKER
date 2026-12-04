@@ -12,7 +12,7 @@ router = APIRouter(prefix="/auth", tags=["authentication"])
 
 
 def _auth_response(data: dict[str, Any]) -> AuthResponse:
-    raw_user = data.get("user") or {}
+    raw_user = data.get("user") or data
     user = AuthUser(
         id=str(raw_user["id"]),
         email=raw_user.get("email"),
