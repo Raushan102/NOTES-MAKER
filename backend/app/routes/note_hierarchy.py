@@ -42,6 +42,9 @@ NOTE_SYLLABUS_SYSTEM = prompts.SYSTEM_SYLLABUS.replace(
 ).replace(
     'Output format: one JSON object with "units": a list of objects, each with "title" and "topics"; each topic has "title" and "prerequisites" (the titles of other topics from the same syllabus that should be studied first, or an empty list).',
     'Output format: one JSON object with "units": a list of objects, each with "title" and "topics". Each topic has "title" and "subtopics"; every subtopic has the same recursive shape, with an empty "subtopics" list when it has no children.',
+).replace(
+    "Merge a topic that is listed twice.",
+    "Preserve repeated topic titles when they appear as separate entries or in different units; do not merge separate syllabus entries.",
 ) + """
 
 Keep the syllabus order at every level. Do not invent units, topics or subtopics
