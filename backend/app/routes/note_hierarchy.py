@@ -457,9 +457,9 @@ def save_topic_content(
     db.add(row)
     db.commit()
     return {
-        "topic_id": topic.id,
+        "topic_id": topic_id,
         "version": new_version,
-        "generation_status": topic.generation_status,
+        "generation_status": "completed",
         "content": row.content,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
