@@ -389,7 +389,7 @@ def save_topic_content(
     user: dict = Depends(get_current_user),
     db: Session = Depends(get_user_db),
 ) -> dict[str, Any]:
-    _owned_note(db, note_id, user["id"])
+    note = _owned_note(db, note_id, user["id"])
     current_version = db.scalar(
         select(NoteTopic.content_version).where(
             NoteTopic.id == topic_id, NoteTopic.note_id == note_id
