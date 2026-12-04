@@ -241,3 +241,13 @@ For each meaningful session, append a concise entry and update current-state sec
 - **Verification:** Documentation-only commit; no application code or tests changed in this session.
 - **Decisions:** Text input first; PDF/image later. Plan all units first, generate detailed notes one unit at a time. Store concise summaries, not exact prompts/answers or transcripts.
 - **Next step:** Inspect current backend and produce a verified gap analysis for the text-only MVP before implementation.
+
+
+### 2026-12-04 — Supabase Auth foundation started
+- **User request summary:** Begin backend development while the user creates a Supabase project and collects project credentials.
+- **Assistant work/decision summary:** Created branch `feature/supabase-auth`. Added Supabase Auth REST integration for registration, password login, refresh, logout and current-user lookup. Added Supabase URL/anon-key settings, PostgreSQL URL normalization for psycopg 3 with SSL, environment template updates, initial mocked auth tests and setup documentation. The auth implementation uses the Supabase publishable/anon key; a service-role key is not needed for these auth operations.
+- **Files/code changed:** `backend/app/auth.py`, `backend/app/routes/auth.py`, `backend/app/schemas/auth.py`, `backend/app/config.py`, `backend/app/db.py`, `backend/app/main.py`, `backend/app/routes/__init__.py`, `backend/.env.example`, `backend/requirements.txt`, `backend/tests/test_auth.py`, `backend/tests/test_db.py`, `backend/README.md`.
+- **Verification:** Not run in a local Python environment during this session. Tests were added but their pass status is unverified. Supabase credentials are not available yet, so no live Supabase connection test has been run.
+- **Decisions:** Use Supabase Auth as identity provider and Supabase PostgreSQL as the database. Do not store passwords or issue a second JWT system in FastAPI. Do not use or expose a service-role key for ordinary auth calls.
+- **Important remaining security work:** Existing application routes and ORM records still use the single demo student identity. Before the app is considered multi-user safe, propagate authenticated user IDs through syllabus, chat, tests, performance and jobs; enforce ownership on reads/writes; and add Supabase RLS policies/migrations. Existing global topic/content demo endpoints also need a deliberate public-vs-user-owned access policy.
+- **Next step:** Complete user-scoped data access and RLS design, then run the full test suite and Postman verification once the user has Supabase credentials.
