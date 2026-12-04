@@ -42,8 +42,11 @@ async def supabase_auth_request(
 ) -> dict[str, Any]:
     """Call Supabase Auth REST API without exposing credentials in errors."""
     base_url, anon_key = _configuration()
+    # Publishable/anon keys belong in apikey, not Authorization. The latter
+    # carries only a real user access token when one is available.
     headers = {"apikey": anon_key, "Content-Type": "application/json"}
-    headers["Authorization"] = f"Bearer {access_token}" if access_token else f"Bearer {anon_key}"
+    if access_token:
+        headers["Authorization"] = f"Bearer {access_token}"
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(15.0)) as client:
             response = await client.request(
