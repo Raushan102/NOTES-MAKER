@@ -8,21 +8,21 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class NoteTopicPlan(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     title: str = Field(min_length=1, max_length=200)
     subtopics: list["NoteTopicPlan"] = Field(default_factory=list, max_length=40)
 
 
 class NoteUnitPlan(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     title: str = Field(min_length=1, max_length=200)
     topics: list[NoteTopicPlan] = Field(min_length=1, max_length=40)
 
 
 class NoteSyllabusPlan(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     units: list[NoteUnitPlan] = Field(min_length=1, max_length=30)
 
@@ -50,7 +50,7 @@ NoteTopicPlan.model_rebuild()
 
 
 class NoteSyllabusCreate(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     text: str = Field(min_length=1, max_length=20_000)
     source_type: Literal["pasted_text"] = "pasted_text"
@@ -59,6 +59,8 @@ class NoteSyllabusCreate(BaseModel):
 
 
 class NoteContentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     content: dict[str, Any]
     expected_version: int = Field(ge=0)
     change_source: Literal["user", "assistant", "dost", "regeneration"] = "user"
@@ -66,9 +68,21 @@ class NoteContentUpdate(BaseModel):
 
 
 class NoteReadingProgressUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     percentage: float = Field(ge=0, le=100)
     status: Literal["not_started", "in_progress", "completed"] | None = None
     last_section_id: str | None = Field(default=None, max_length=180)
+
+    @model_validator(mode="after")
+    def validate_status_percentage(self) -> "NoteReadingProgressUpdate":
+        if self.status == "completed" and self.percentage != 100:
+            raise ValueError("Completed reading progress must be exactly 100 percent.")
+        if self.status == "not_started" and self.percentage != 0:
+            raise ValueError("Not-started reading progress must be 0 percent.")
+        if self.status == "in_progress" and not 0 < self.percentage < 100:
+            raise ValueError("In-progress reading must be greater than 0 and less than 100 percent.")
+        return self
 
 
 class NoteReadingProgressOut(BaseModel):
