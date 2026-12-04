@@ -9,7 +9,7 @@ from app.auth import get_current_user
 
 from app.db import get_user_db
 from app.models import UserNote
-from app.schemas.user_notes import UserNoteCreate, UserNoteOut
+from app.schemas.user_notes import UserNoteCreate, UserNoteOut, UserNoteUpdate
 
 router = APIRouter(prefix="/notes", tags=["user notes"])
 
@@ -20,7 +20,17 @@ def create_note(
     user: dict = Depends(get_current_user),
     db: Session = Depends(get_user_db),
 ) -> UserNoteOut:
-    row = UserNote(owner_id=user["id"], title=payload.title, note_data=payload.note_data)
+    note_data = dict(payload.note_data or {})
+    metadata = dict(note_data.get("metadata") or {})
+    if payload.subject is not None:
+        metadata["subject"] = payload.subject
+    if payload.description is not None:
+        metadata["description"] = payload.description
+    metadata["language"] = payload.language
+    note_data["metadata"] = metadata
+    note_data["instructions"] = dict(payload.instructions or note_data.get("instructions") or {})
+    note_data.setdefault("schema_version", 1)
+    row = UserNote(owner_id=user["id"], title=payload.title, note_data=note_data)
     db.add(row)
     db.flush()
     result = UserNoteOut(
@@ -57,6 +67,43 @@ def get_note(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Note not found.")
+    return UserNoteOut.model_validate(row)
+
+
+@router.patch("/{note_id}", response_model=UserNoteOut)
+def update_note(
+    note_id: int,
+    payload: UserNoteUpdate,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> UserNoteOut:
+    row = db.scalar(
+        select(UserNote).where(UserNote.id == note_id, UserNote.owner_id == user["id"])
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Note not found.")
+
+    updates = payload.model_dump(exclude_unset=True)
+    if "title" in updates and updates["title"] is not None:
+        row.title = updates["title"]
+
+    note_data = dict(row.note_data or {})
+    metadata = dict(note_data.get("metadata") or {})
+    for field in ("subject", "description", "language"):
+        if field in updates:
+            if updates[field] is None:
+                metadata.pop(field, None)
+            else:
+                metadata[field] = updates[field]
+    note_data["metadata"] = metadata
+    if "instructions" in updates:
+        if updates["instructions"] is None:
+            note_data.pop("instructions", None)
+        else:
+            note_data["instructions"] = updates["instructions"]
+    row.note_data = note_data
+    db.commit()
+    db.refresh(row)
     return UserNoteOut.model_validate(row)
 
 

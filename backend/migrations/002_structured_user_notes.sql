@@ -159,4 +159,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
     public.note_reading_progress, public.note_reading_events
 TO authenticated;
 
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+GRANT USAGE, SELECT ON SEQUENCE
+    public.note_syllabus_versions_id_seq,
+    public.note_units_id_seq,
+    public.note_topics_id_seq,
+    public.note_topic_placements_id_seq,
+    public.note_topic_content_versions_id_seq,
+    public.note_reading_progress_id_seq,
+    public.note_reading_events_id_seq
+TO authenticated;
