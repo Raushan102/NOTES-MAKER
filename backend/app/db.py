@@ -70,7 +70,43 @@ def init_db() -> None:
     import app.models  # noqa: F401
     import app.note_models  # noqa: F401
 
-    Base.metadata.create_all(bind=engine)
+    if engine.dialect.name == "sqlite":
+        # Local development and isolated tests use SQLAlchemy to create the
+        # complete schema in a disposable/local database.
+        Base.metadata.create_all(bind=engine)
+    else:
+        # Supabase/PostgreSQL schema changes are migration-owned. Keep the
+        # legacy application tables available, but never let startup silently
+        # create private-note tables without their foreign keys and RLS.
+        migration_owned_tables = {
+            "user_notes",
+            "note_syllabus_versions",
+            "note_units",
+            "note_topics",
+            "note_topic_placements",
+            "note_topic_content_versions",
+            "note_reading_progress",
+            "note_reading_events",
+        }
+        legacy_tables = [
+            table for table in Base.metadata.sorted_tables
+            if table.name not in migration_owned_tables
+        ]
+        Base.metadata.create_all(bind=engine, tables=legacy_tables)
+
+        from sqlalchemy import inspect
+
+        required_tables = migration_owned_tables
+        existing_tables = set(inspect(engine).get_table_names(schema="public"))
+        missing_tables = sorted(required_tables - existing_tables)
+        if missing_tables:
+            names = ", ".join(missing_tables)
+            raise RuntimeError(
+                "The Supabase database is missing migration-managed tables: "
+                f"{names}. Apply migrations 001, 002 and 003 before starting "
+                "this backend version."
+            )
+
     add_missing_columns(engine)
 
 
