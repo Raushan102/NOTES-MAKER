@@ -727,6 +727,8 @@ Content-Type: application/json
 - `PUT /api/notes/{note_id}/topics/{topic_id}/reading-progress` — save percentage, status and last section.
 - `GET /api/notes/{note_id}/reading-progress` — list this user's progress for the note.
 
+The structure response also includes a derived `progress_summary` with topic counts and average reading percentage. It is calculated from the current topic tree and the authenticated note owner's progress; it is not stored as a second source of truth.
+
 Reading progress and reading events are stored separately from generated topic content.
 
 ### Database migration
