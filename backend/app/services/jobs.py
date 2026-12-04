@@ -15,6 +15,7 @@ from typing import Any
 
 from app.db import SessionLocal
 from app.errors import AppError, ConflictError, NotFoundError
+from app.llm.reasons import reason_code
 from app.models import Job
 from app.services import content as content_service
 from app.services.limits import limiter
@@ -59,18 +60,21 @@ class JobManager:
         *,
         status: str = "running",
         message: str | None = None,
+        reason: str | None = None,
     ) -> None:
         with self._lock:
             events = self._events.setdefault(job_id, [])
-            events.append(
-                {
-                    "job_id": job_id,
-                    "status": status,
-                    "stage": stage,
-                    "percent": percent,
-                    "message": message,
-                }
-            )
+            event: dict[str, Any] = {
+                "job_id": job_id,
+                "status": status,
+                "stage": stage,
+                "percent": percent,
+                "message": message,
+            }
+            if status in ("done", "failed"):
+                # The result: a short reason code and the plain sentence.
+                event["result"] = {"message": reason, "detail": message}
+            events.append(event)
             if len(events) > 200:
                 del events[:-200]
 
@@ -142,8 +146,9 @@ async def _run(job_id: int, key: str, runner: Runner) -> None:
     try:
         outcome = await runner(report)
         message = outcome.get("message") if isinstance(outcome, dict) else None
-        manager.publish(job_id, "done", 100, status="done", message=message)
-        _set_job(job_id, status="done", stage="done", progress=100, error=None)
+        reason = (outcome.get("reason") or None) if isinstance(outcome, dict) else None
+        manager.publish(job_id, "done", 100, status="done", message=message, reason=reason)
+        _set_job(job_id, status="done", stage="done", progress=100, error=None, reason=reason, detail=message)
     except Exception as exc:
         if isinstance(exc, AppError):
             message = exc.message
@@ -151,8 +156,9 @@ async def _run(job_id: int, key: str, runner: Runner) -> None:
         else:
             message = "The generation job failed because of an unexpected server error."
             logger.exception("job %s failed", job_id)
-        manager.publish(job_id, "failed", last_percent, status="failed", message=message)
-        _set_job(job_id, status="failed", stage="failed", error=message)
+        code = reason_code(exc)
+        manager.publish(job_id, "failed", last_percent, status="failed", message=message, reason=code)
+        _set_job(job_id, status="failed", stage="failed", error=message, reason=code, detail=message)
     finally:
         manager.close(job_id)
         manager.release(key)

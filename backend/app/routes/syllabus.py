@@ -29,6 +29,7 @@ def _topic_out(topic: dict[str, Any]) -> SyllabusTopicOut:
         prerequisites=list(topic.get("prerequisites") or []),
         tracer_key=topic.get("tracer_key"),
         planned_date=date.fromisoformat(planned) if planned else None,
+        active=bool(topic.get("active", True)),
     )
 
 
@@ -47,4 +48,5 @@ async def post_syllabus(payload: SyllabusRequest) -> SyllabusResponse:
         ],
         topics=[_topic_out(topic) for topic in state.get("topics", [])],
         message=state.get("message"),
+        reason=state.get("reason"),
     )

@@ -33,6 +33,7 @@ def test_events_stream_shows_progress_then_done(client, seeded, fake_llm) -> Non
 
     job = client.get(f"/api/jobs/{job_id}").json()
     assert job["type"] == "content" and job["result_ref"] == "topic:linear-search"
+    assert job["result"]["message"] is None  # no reason: the AI wrote the content
     assert client.get("/api/topics/linear-search/lesson").json()["status"]["lesson"] == "approved"
 
 
@@ -54,13 +55,27 @@ def test_failed_remedial_job_has_a_clear_message(client, seeded, no_ai) -> None:
     job = wait_until_done(client, job_id)
     assert job["status"] == "failed"
     assert job["error"] == "The AI could not write the remedial notes."
+    assert job["result"] == {"message": "not_configured", "detail": job["error"]}
     assert "Traceback" not in job["error"] and "test-key" not in job["error"]
     events = parse_sse(client.get(f"/api/jobs/{job_id}/events").text)
     assert events[-1]["event"] == "failed"
     assert events[-1]["data"]["message"] == job["error"]
+    assert events[-1]["data"]["result"] == job["result"]
     assert client.get("/api/topics/binary-search/remedial").status_code == 404
     # The topic is still weak even though the remedial notes could not be written.
     assert client.get("/api/performance").json()["weak_topics"] == ["binary-search"]
+
+
+def test_job_result_carries_the_reason_code(client, seeded, no_ai) -> None:
+    job_id = client.post("/api/topics/linear-search/generate", json={"force": True}).json()["job_id"]
+    job = wait_until_done(client, job_id)
+    assert job["status"] == "done"
+    assert job["result"] == {
+        "message": "not_configured",
+        "detail": "Some checks failed, so the seed fallback was saved.",
+    }
+    events = parse_sse(client.get(f"/api/jobs/{job_id}/events").text)
+    assert events[-1]["data"]["result"] == job["result"]
 
 
 def test_lock_is_released_after_a_failed_job(client, seeded, no_ai) -> None:

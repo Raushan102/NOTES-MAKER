@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 
 import pytest
 
 from app.db import SessionLocal
-from app.errors import AIQuotaError
+from app.errors import AIQuotaError, AIRateLimitError
 from app.schemas.lesson import numbers_not_in_step
 from app.services import content as content_service
 from app.tracers.registry import get_tracer
@@ -195,6 +196,38 @@ def test_quota_error_falls_back_to_the_seed(seeded, fake_llm) -> None:
     state = run()
     assert state["status"] == "fallback"
     assert lesson().status["notes"] == "fallback"
+
+
+def test_fallback_reports_why_the_ai_failed(seeded, fake_llm, fast_backoff) -> None:
+    for schema in ("Notes", "NarrationOutput", "QuestionSet"):
+        fake_llm.answer(schema, AIRateLimitError())
+    state = run()
+    assert state["status"] == "fallback"
+    assert state["reason"] == "rate_limited"
+
+
+def test_fallback_after_invalid_output_is_reported_as_such(
+    seeded, fake_llm, settings_override
+) -> None:
+    settings_override(max_retries=0)
+    for schema in ("Notes", "NarrationOutput", "QuestionSet"):
+        fake_llm.answer(schema, {"title": "Too thin"})
+    state = run()
+    assert state["status"] == "fallback"
+    assert state["reason"] == "invalid_output"
+
+
+def test_fallback_is_logged_once_with_the_error_class(
+    seeded, fake_llm, fast_backoff, caplog
+) -> None:
+    for schema in ("Notes", "NarrationOutput", "QuestionSet"):
+        fake_llm.answer(schema, AIRateLimitError())
+    with caplog.at_level(logging.WARNING, logger="app.content"):
+        run()
+    lines = [record.getMessage() for record in caplog.records if record.name == "app.content"]
+    assert len(lines) == 1
+    assert "AIQuotaError" in lines[0] and TOPIC in lines[0]
+    assert "test-key" not in lines[0]
 
 
 def test_forced_regeneration_that_fails_keeps_the_approved_content(seeded, fake_llm) -> None:

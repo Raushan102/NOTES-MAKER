@@ -207,6 +207,7 @@ def performance(db: Session = Depends(get_db)) -> PerformanceOut:
             score=round(row.score, 4),
             is_weak=row.is_weak,
             is_mastered=learning.is_mastered(row.answers, row.score),
+            active=topics[row.topic_id].active,
         )
         for row in rows
     ]

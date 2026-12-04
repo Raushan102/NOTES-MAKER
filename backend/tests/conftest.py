@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,7 @@ os.environ["GOOGLE_API_KEY"] = "test-key-not-a-real-key"
 os.environ["ANTHROPIC_API_KEY"] = "test-key-not-a-real-key"
 for _role in ("MODEL_NOTES", "MODEL_QUIZ", "MODEL_REVIEW", "MODEL_CHAT"):
     os.environ[_role] = "fake-model"
+os.environ["MODEL_FALLBACK"] = ""  # tests that want a second model switch it on themselves
 os.environ["MAX_RETRIES"] = "2"
 os.environ["LLM_CONCURRENCY"] = "2"
 os.environ["LLM_TIMEOUT_SECONDS"] = "5"
@@ -36,13 +38,14 @@ os.environ["AUTO_LOAD_SEED"] = "false"
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _database_file() -> None:
+def _database_file() -> Iterator[None]:
     for suffix in ("", "-wal", "-shm"):
         Path(f"{TEST_DB}{suffix}").unlink(missing_ok=True)
     yield
+    # Close the pooled connections first: Windows refuses to delete an open file.
     from app.db import engine
 
-    engine.dispose()  # close open connections so Windows lets go of the file
+    engine.dispose()
     for suffix in ("", "-wal", "-shm"):
         try:
             Path(f"{TEST_DB}{suffix}").unlink(missing_ok=True)
@@ -51,7 +54,7 @@ def _database_file() -> None:
 
 
 @pytest.fixture(autouse=True)
-def clean_state() -> None:
+def clean_state() -> Iterator[None]:
     """Every test starts with an empty database, empty limits and no jobs."""
     from app.db import Base, engine
     from app.services.jobs import manager
@@ -97,7 +100,7 @@ def fake_llm(monkeypatch: pytest.MonkeyPatch):
     from tests.fakes import FakeLLM
 
     fake = FakeLLM()
-    monkeypatch.setattr(factory, "get_llm", lambda role: fake)
+    monkeypatch.setattr(factory, "get_llm", lambda role, model=None: fake)
     return fake
 
 
@@ -107,7 +110,7 @@ def no_ai(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.errors import AIConfigurationError
     from app.llm import factory
 
-    def _raise(role: str):
+    def _raise(role: str, model: str | None = None):
         raise AIConfigurationError(f"No model name is configured for the '{role}' role.")
 
     monkeypatch.setattr(factory, "get_llm", _raise)

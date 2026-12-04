@@ -16,12 +16,15 @@ from app.errors import AIConfigurationError
 ROLE_TEMPERATURE: dict[str, float] = {"notes": 0.4, "quiz": 0.4, "review": 0.0, "chat": 0.6}
 
 
-def get_llm(role: str) -> Any:
-    """Return a LangChain chat model for `role` (notes, quiz, review, chat)."""
+def get_llm(role: str, model: str | None = None) -> Any:
+    """Return a LangChain chat model for `role` (notes, quiz, review, chat).
+
+    `model` overrides the configured model name; the fallback model uses it.
+    """
     if role not in ROLE_SETTINGS:
         raise ValueError(f"unknown LLM role: {role!r}")
     settings = get_settings()
-    model = settings.model_for(role)
+    model = model or settings.model_for(role)
     if not model:
         variable = ROLE_SETTINGS[role].upper()
         raise AIConfigurationError(

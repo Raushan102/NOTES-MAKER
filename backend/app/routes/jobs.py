@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
-from app.schemas.topics import JobOut
+from app.schemas.topics import JobOut, JobResult
 from app.services import jobs
 from app.sse import SSE_HEADERS, sse
 
@@ -29,6 +29,7 @@ def job_status(job_id: int) -> JobOut:
         progress=job.progress,
         result_ref=job.result_ref,
         error=job.error,
+        result=JobResult(message=job.reason, detail=job.detail),
         created_at=job.created_at,
     )
 
@@ -59,6 +60,7 @@ async def job_events(job_id: int) -> StreamingResponse:
                     "stage": job.stage,
                     "percent": job.progress,
                     "message": message,
+                    "result": {"message": job.reason, "detail": job.detail or message},
                 },
             )
             return

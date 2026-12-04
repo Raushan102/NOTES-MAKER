@@ -62,6 +62,8 @@ class Topic(Base):
     tracer_key: Mapped[str | None] = mapped_column(String(60), nullable=True)
     # Additions: the date this topic is planned for, and the syllabus it came from.
     planned_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # False once a newer syllabus leaves this topic out. The row and its content stay.
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     syllabus_id: Mapped[int | None] = mapped_column(
         ForeignKey("syllabi.id", ondelete="SET NULL"), nullable=True
     )
@@ -182,6 +184,9 @@ class Job(Base):
     progress: Mapped[int] = mapped_column(Integer, default=0)
     result_ref: Mapped[str | None] = mapped_column(String(200), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Result of the run: a short reason code (for example rate_limited) and a plain sentence.
+    reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
