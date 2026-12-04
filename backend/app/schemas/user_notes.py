@@ -14,6 +14,8 @@ class UserNoteCreate(BaseModel):
 
 
 class UserNoteOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     title: str
     note_data: dict[str, Any]
