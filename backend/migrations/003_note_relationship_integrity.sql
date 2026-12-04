@@ -8,11 +8,11 @@ ALTER TABLE public.user_notes
     ADD CONSTRAINT uq_user_notes_id_owner UNIQUE (id, owner_id);
 
 ALTER TABLE public.note_syllabus_versions
-    ADD CONSTRAINT uq_note_syllabus_id_note UNIQUE (id, note_id),
     ADD CONSTRAINT uq_note_syllabus_note_id UNIQUE (note_id, id);
 
 ALTER TABLE public.note_units
     ADD CONSTRAINT uq_note_units_note_id UNIQUE (note_id, id),
+    ADD CONSTRAINT uq_note_units_version_identity UNIQUE (note_id, id, syllabus_version_id),
     ADD CONSTRAINT fk_note_units_version_same_note
         FOREIGN KEY (note_id, syllabus_version_id)
         REFERENCES public.note_syllabus_versions (note_id, id)
@@ -25,22 +25,22 @@ ALTER TABLE public.note_topics
 
 ALTER TABLE public.note_topic_placements
     ADD CONSTRAINT uq_note_topic_placements_identity
-        UNIQUE (id, note_id, syllabus_version_id),
+        UNIQUE (id, note_id, syllabus_version_id, unit_id),
     ADD CONSTRAINT fk_note_placements_version_same_note
         FOREIGN KEY (note_id, syllabus_version_id)
         REFERENCES public.note_syllabus_versions (note_id, id)
         ON DELETE CASCADE,
-    ADD CONSTRAINT fk_note_placements_unit_same_note
-        FOREIGN KEY (note_id, unit_id)
-        REFERENCES public.note_units (note_id, id)
+    ADD CONSTRAINT fk_note_placements_unit_same_version
+        FOREIGN KEY (note_id, unit_id, syllabus_version_id)
+        REFERENCES public.note_units (note_id, id, syllabus_version_id)
         ON DELETE CASCADE,
     ADD CONSTRAINT fk_note_placements_topic_same_note
         FOREIGN KEY (note_id, topic_id)
         REFERENCES public.note_topics (note_id, id)
         ON DELETE CASCADE,
     ADD CONSTRAINT fk_note_placements_parent_same_version
-        FOREIGN KEY (parent_placement_id, note_id, syllabus_version_id)
-        REFERENCES public.note_topic_placements (id, note_id, syllabus_version_id)
+        FOREIGN KEY (parent_placement_id, note_id, syllabus_version_id, unit_id)
+        REFERENCES public.note_topic_placements (id, note_id, syllabus_version_id, unit_id)
         ON DELETE CASCADE;
 
 ALTER TABLE public.note_topic_content_versions
