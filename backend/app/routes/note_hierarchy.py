@@ -450,8 +450,11 @@ async def create_note_syllabus(
             NOTE_SYLLABUS_SYSTEM,
             (
                 prompts.syllabus_user_message(payload.text)
-                + "\n\nSaved note instructions (preferences only; do not change or invent syllabus topics):\n"
-                + json.dumps(instructions or {}, ensure_ascii=False)
+                + "\n\n"
+                + prompts.data_block(
+                    "saved_note_instructions",
+                    json.dumps(instructions or {}, ensure_ascii=False),
+                )
             ),
             NoteSyllabusPlan,
         )
