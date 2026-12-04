@@ -91,8 +91,16 @@ def _create_placements(
     scope_key: str,
     parent_placement_id: int | None = None,
 ) -> None:
+    sibling_occurrences: dict[str, int] = {}
     for position, plan in enumerate(plans, start=1):
-        key = _stable_key(plan.title, scope_key=scope_key)
+        normalized_title = unicodedata.normalize("NFKC", plan.title).casefold()
+        sibling_occurrences[normalized_title] = sibling_occurrences.get(normalized_title, 0) + 1
+        occurrence = sibling_occurrences[normalized_title]
+        # The first occurrence keeps the ordinary stable key. Repeated
+        # same-title siblings receive distinct identities instead of sharing
+        # one topic/content record.
+        identity_scope = scope_key if occurrence == 1 else f"{scope_key}#duplicate:{occurrence}"
+        key = _stable_key(plan.title, scope_key=identity_scope)
         topic = existing.get(key)
         if topic is None:
             topic = NoteTopic(
@@ -373,7 +381,9 @@ async def create_note_syllabus(
             plans=unit_plan.topics,
             existing=existing,
             used_topic_ids=used_topic_ids,
-            scope_key=_stable_key(f"{unit_plan.title} unit {unit_position}"),
+            # Unit position is presentation order, not identity. Reordering
+            # uniquely named units must not regenerate every topic inside them.
+            scope_key=_stable_key(unit_plan.title),
         )
     for topic in existing_rows:
         if topic.id not in used_topic_ids:
