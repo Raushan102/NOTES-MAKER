@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+
+from app.auth import get_current_user
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,7 +17,7 @@ router = APIRouter(prefix="/notes", tags=["user notes"])
 @router.post("", response_model=UserNoteOut, status_code=status.HTTP_201_CREATED)
 def create_note(
     payload: UserNoteCreate,
-    user: dict = Depends(__import__("app.auth", fromlist=["get_current_user"]).get_current_user),
+    user: dict = Depends(get_current_user),
     db: Session = Depends(get_user_db),
 ) -> UserNoteOut:
     row = UserNote(owner_id=user["id"], title=payload.title, note_data=payload.note_data)
