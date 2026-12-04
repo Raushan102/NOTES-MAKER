@@ -18,7 +18,7 @@ from app import __version__
 from app.config import get_settings
 from app.db import init_db
 from app.errors import AppError
-from app.routes import auth, chat, health, jobs, notes, syllabus, tests, topics, user_notes
+from app.routes import auth, chat, health, jobs, notes, syllabus, tests, topics, user_notes, note_hierarchy
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("app")
@@ -90,6 +90,7 @@ async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResp
 app.include_router(health.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 app.include_router(user_notes.router, prefix="/api")
+app.include_router(note_hierarchy.router, prefix="/api")
 app.include_router(syllabus.router, prefix="/api")
 app.include_router(topics.router, prefix="/api")
 app.include_router(notes.router, prefix="/api")

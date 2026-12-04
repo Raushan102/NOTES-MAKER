@@ -1,0 +1,132 @@
+"""Tests for per-user structured notes, versioning and reading progress."""
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.auth import get_current_user
+from app.main import app
+from app.schemas.note_hierarchy import NoteSyllabusPlan, NoteUnitPlan, NoteTopicPlan
+
+
+USER_A = "11111111-1111-4111-8111-111111111111"
+USER_B = "22222222-2222-4222-8222-222222222222"
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.pop(get_current_user, None)
+
+
+def authenticate(user_id: str) -> None:
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": user_id, "email": f"{user_id}@example.com", "role": "authenticated"
+    }
+
+
+@pytest.fixture
+def parsed_plan(monkeypatch):
+    from app.routes import note_hierarchy
+
+    async def fake_call(*_args, **_kwargs):
+        return NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Unit 1: Introduction", topics=[
+                NoteTopicPlan(title="Raster Graphics", subtopics=[
+                    NoteTopicPlan(title="Resolution"),
+                    NoteTopicPlan(title="Frame Buffer"),
+                ]),
+                NoteTopicPlan(title="Vector Graphics"),
+            ]),
+            NoteUnitPlan(title="Unit 2: Transformations", topics=[
+                NoteTopicPlan(title="Translation"),
+            ]),
+        ])
+
+    monkeypatch.setattr(note_hierarchy, "call_structured", fake_call)
+
+
+def create_note(client, title="Computer Graphics"):
+    response = client.post("/api/notes", json={
+        "title": title,
+        "note_data": {"metadata": {"subject": "Computer Graphics", "language": "en"}},
+    })
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def test_syllabus_builds_nested_pending_tree_and_reuses_unchanged_topics(client, parsed_plan):
+    authenticate(USER_A)
+    note_id = create_note(client)
+    first = client.post(f"/api/notes/{note_id}/syllabus", json={
+        "text": "Unit 1: Introduction\n- Raster Graphics\n- Resolution\n- Frame Buffer"
+    })
+    assert first.status_code == 201, first.text
+    body = first.json()
+    assert body["syllabus"]["version"] == 1
+    assert len(body["units"]) == 2
+    raster = body["units"][0]["topics"][0]
+    assert raster["title"] == "Raster Graphics"
+    assert raster["generation"]["status"] == "pending"
+    assert [item["title"] for item in raster["subtopics"]] == ["Resolution", "Frame Buffer"]
+
+    raster_id = raster["topic_id"]
+    saved = client.put(
+        f"/api/notes/{note_id}/topics/{raster_id}/content",
+        json={"expected_version": 0, "content": {"introduction": "Raster notes."}},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["version"] == 1
+
+    second = client.post(f"/api/notes/{note_id}/syllabus", json={
+        "text": "Updated syllabus with Raster Graphics still included."
+    })
+    assert second.status_code == 201, second.text
+    reused = second.json()["units"][0]["topics"][0]
+    assert reused["topic_id"] == raster_id
+    assert reused["generation"]["status"] == "completed"
+    assert reused["generation"]["content_version"] == 1
+
+
+def test_topic_content_versions_use_compare_and_swap(client, parsed_plan):
+    authenticate(USER_A)
+    note_id = create_note(client)
+    created = client.post(f"/api/notes/{note_id}/syllabus", json={"text": "Unit 1: Topics"})
+    topic_id = created.json()["units"][0]["topics"][0]["topic_id"]
+
+    first = client.put(f"/api/notes/{note_id}/topics/{topic_id}/content", json={
+        "expected_version": 0, "content": {"body": "Version one"}
+    })
+    assert first.status_code == 200
+    stale = client.put(f"/api/notes/{note_id}/topics/{topic_id}/content", json={
+        "expected_version": 0, "content": {"body": "Stale overwrite"}
+    })
+    assert stale.status_code == 409
+    history = client.get(f"/api/notes/{note_id}/topics/{topic_id}/versions")
+    assert [row["version"] for row in history.json()] == [1]
+
+
+def test_reading_progress_is_private_and_evented(client, parsed_plan):
+    authenticate(USER_A)
+    note_id = create_note(client)
+    created = client.post(f"/api/notes/{note_id}/syllabus", json={"text": "Unit 1: Topics"})
+    topic_id = created.json()["units"][0]["topics"][0]["topic_id"]
+
+    updated = client.put(f"/api/notes/{note_id}/topics/{topic_id}/reading-progress", json={
+        "percentage": 60, "last_section_id": "section-2"
+    })
+    assert updated.status_code == 200
+    assert updated.json()["status"] == "in_progress"
+    assert updated.json()["percentage"] == 60
+
+    authenticate(USER_B)
+    assert client.get(f"/api/notes/{note_id}/structure").status_code == 404
+    assert client.get(f"/api/notes/{note_id}/reading-progress").status_code == 404
+    assert client.put(f"/api/notes/{note_id}/topics/{topic_id}/reading-progress", json={
+        "percentage": 100
+    }).status_code == 404
+
+
+def test_notes_and_syllabus_routes_require_authentication(client):
+    assert client.get("/api/notes").status_code == 401

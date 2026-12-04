@@ -68,6 +68,7 @@ def get_db() -> Generator[Session, None, None]:
 
 def init_db() -> None:
     import app.models  # noqa: F401
+    import app.note_models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
     add_missing_columns(engine)

@@ -1,0 +1,491 @@
+"""Owned note hierarchy, syllabus versions, topic revisions and reading progress."""
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.auth import get_current_user
+from app.db import get_user_db
+from app.llm import prompts
+from app.llm.retry import call_structured
+from app.models import UserNote, utcnow
+from app.note_models import (
+    NoteReadingEvent,
+    NoteReadingProgress,
+    NoteSyllabusVersion,
+    NoteTopic,
+    NoteTopicContentVersion,
+    NoteTopicPlacement,
+    NoteUnit,
+)
+from app.schemas.note_hierarchy import (
+    NoteContentUpdate,
+    NoteReadingProgressOut,
+    NoteReadingProgressUpdate,
+    NoteSyllabusCreate,
+    NoteSyllabusPlan,
+)
+
+router = APIRouter(prefix="/notes", tags=["note hierarchy"])
+
+NOTE_SYLLABUS_SYSTEM = prompts.SYSTEM_SYLLABUS + """
+
+Return a hierarchical plan. Each unit has a "topics" array. Every topic has
+"title" and "subtopics". A subtopic has the same shape recursively, including
+an empty "subtopics" array when it has no children. Keep the syllabus order.
+Do not invent units or topics that are not supported by the supplied syllabus.
+"""
+
+
+def _owned_note(db: Session, note_id: int, owner_id: str) -> UserNote:
+    note = db.scalar(
+        select(UserNote).where(UserNote.id == note_id, UserNote.owner_id == owner_id)
+    )
+    if note is None:
+        raise HTTPException(status_code=404, detail="Note not found.")
+    return note
+
+
+def _stable_key(title: str) -> str:
+    key = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    return key[:180] or "topic"
+
+
+def _create_placements(
+    db: Session,
+    *,
+    note_id: int,
+    syllabus_version_id: int,
+    unit_id: int,
+    plans: list[Any],
+    existing: dict[str, NoteTopic],
+    used_topic_ids: set[int],
+    parent_placement_id: int | None = None,
+) -> None:
+    for position, plan in enumerate(plans, start=1):
+        key = _stable_key(plan.title)
+        topic = existing.get(key)
+        if topic is None:
+            topic = NoteTopic(
+                note_id=note_id,
+                stable_key=key,
+                title=plan.title,
+                generation_status="pending",
+                content_version=0,
+            )
+            db.add(topic)
+            db.flush()
+            existing[key] = topic
+        else:
+            topic.title = plan.title
+            if topic.generation_status == "archived":
+                topic.generation_status = "completed" if topic.content_version else "pending"
+            topic.updated_at = utcnow()
+        used_topic_ids.add(topic.id)
+        placement = NoteTopicPlacement(
+            note_id=note_id,
+            syllabus_version_id=syllabus_version_id,
+            unit_id=unit_id,
+            topic_id=topic.id,
+            parent_placement_id=parent_placement_id,
+            title=plan.title,
+            position=position,
+        )
+        db.add(placement)
+        db.flush()
+        _create_placements(
+            db,
+            note_id=note_id,
+            syllabus_version_id=syllabus_version_id,
+            unit_id=unit_id,
+            plans=plan.subtopics,
+            existing=existing,
+            used_topic_ids=used_topic_ids,
+            parent_placement_id=placement.id,
+        )
+
+
+def _latest_completed_syllabus(db: Session, note_id: int) -> NoteSyllabusVersion | None:
+    return db.scalar(
+        select(NoteSyllabusVersion)
+        .where(
+            NoteSyllabusVersion.note_id == note_id,
+            NoteSyllabusVersion.parse_status == "completed",
+        )
+        .order_by(NoteSyllabusVersion.version.desc())
+        .limit(1)
+    )
+
+
+def _topic_tree(
+    db: Session,
+    placements: list[NoteTopicPlacement],
+    topics: dict[int, NoteTopic],
+    parent_id: int | None = None,
+) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    children = sorted(
+        (row for row in placements if row.parent_placement_id == parent_id),
+        key=lambda row: (row.position, row.id),
+    )
+    for placement in children:
+        topic = topics[placement.topic_id]
+        content_row = None
+        if topic.content_version:
+            content_row = db.scalar(
+                select(NoteTopicContentVersion).where(
+                    NoteTopicContentVersion.topic_id == topic.id,
+                    NoteTopicContentVersion.version == topic.content_version,
+                )
+            )
+        result.append({
+            "topic_id": topic.id,
+            "placement_id": placement.id,
+            "title": placement.title,
+            "position": placement.position,
+            "generation": {
+                "status": topic.generation_status,
+                "content_version": topic.content_version,
+                "error": topic.generation_error,
+                "updated_at": topic.updated_at.isoformat() if topic.updated_at else None,
+            },
+            "content": content_row.content if content_row else None,
+            "subtopics": _topic_tree(db, placements, topics, placement.id),
+        })
+    return result
+
+
+def _unit_status(topic_statuses: list[str]) -> str:
+    if not topic_statuses:
+        return "pending"
+    if all(value == "archived" for value in topic_statuses):
+        return "archived"
+    if all(value == "completed" for value in topic_statuses):
+        return "completed"
+    if any(value in {"queued", "generating"} for value in topic_statuses):
+        return "generating"
+    if any(value == "failed" for value in topic_statuses):
+        return "failed"
+    if any(value == "completed" for value in topic_statuses):
+        return "partially_completed"
+    if any(value == "needs_update" for value in topic_statuses):
+        return "needs_update"
+    return "pending"
+
+
+def _structure(db: Session, note: UserNote) -> dict[str, Any]:
+    syllabus = _latest_completed_syllabus(db, note.id)
+    if syllabus is None:
+        return {
+            "note_id": note.id,
+            "title": note.title,
+            "metadata": (note.note_data or {}).get("metadata", {}),
+            "syllabus": None,
+            "units": [],
+        }
+    units = db.scalars(
+        select(NoteUnit)
+        .where(NoteUnit.syllabus_version_id == syllabus.id)
+        .order_by(NoteUnit.position, NoteUnit.id)
+    ).all()
+    placements = db.scalars(
+        select(NoteTopicPlacement).where(NoteTopicPlacement.syllabus_version_id == syllabus.id)
+    ).all()
+    topic_ids = {row.topic_id for row in placements}
+    topics = {
+        row.id: row for row in db.scalars(
+            select(NoteTopic).where(NoteTopic.id.in_(topic_ids))
+        ).all()
+    } if topic_ids else {}
+    unit_results = []
+    for unit in units:
+        unit_placements = [row for row in placements if row.unit_id == unit.id]
+        statuses = [topics[row.topic_id].generation_status for row in unit_placements if row.topic_id in topics]
+        unit_results.append({
+            "unit_id": unit.id,
+            "title": unit.title,
+            "position": unit.position,
+            "status": _unit_status(statuses),
+            "topics": _topic_tree(db, unit_placements, topics),
+        })
+    return {
+        "note_id": note.id,
+        "title": note.title,
+        "metadata": (note.note_data or {}).get("metadata", {}),
+        "syllabus": {
+            "syllabus_id": syllabus.id,
+            "version": syllabus.version,
+            "source_type": syllabus.source_type,
+            "source_name": syllabus.source_name,
+            "parse_status": syllabus.parse_status,
+            "created_at": syllabus.created_at.isoformat() if syllabus.created_at else None,
+            "parsed_at": syllabus.parsed_at.isoformat() if syllabus.parsed_at else None,
+        },
+        "units": unit_results,
+    }
+
+
+@router.post("/{note_id}/syllabus", status_code=status.HTTP_201_CREATED)
+async def create_note_syllabus(
+    note_id: int,
+    payload: NoteSyllabusCreate,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> dict[str, Any]:
+    """Save a new syllabus version, parse its hierarchy and create pending topics.
+
+    Existing topic identities/content are reused when their normalized titles
+    are unchanged. Previous syllabus versions and their placements are kept.
+    """
+    note = _owned_note(db, note_id, user["id"])
+    latest_version = db.scalar(
+        select(func.max(NoteSyllabusVersion.version)).where(NoteSyllabusVersion.note_id == note_id)
+    ) or 0
+    note_data = dict(note.note_data or {})
+    instructions = payload.instructions if payload.instructions is not None else note_data.get("instructions", {})
+    version = NoteSyllabusVersion(
+        note_id=note_id,
+        version=latest_version + 1,
+        raw_text=payload.text,
+        source_type=payload.source_type,
+        source_name=payload.source_name,
+        instructions_snapshot=instructions or {},
+        parse_status="parsing",
+    )
+    db.add(version)
+    db.commit()
+    db.refresh(version)
+
+    try:
+        plan = await call_structured(
+            "notes",
+            NOTE_SYLLABUS_SYSTEM,
+            prompts.syllabus_user_message(payload.text),
+            NoteSyllabusPlan,
+        )
+    except Exception as exc:
+        version.parse_status = "failed"
+        version.parse_error = str(getattr(exc, "message", "Syllabus parsing failed."))[:1000]
+        db.commit()
+        raise
+
+    existing_rows = db.scalars(select(NoteTopic).where(NoteTopic.note_id == note_id)).all()
+    existing = {row.stable_key: row for row in existing_rows}
+    used_topic_ids: set[int] = set()
+    for unit_position, unit_plan in enumerate(plan.units, start=1):
+        unit = NoteUnit(
+            note_id=note_id,
+            syllabus_version_id=version.id,
+            title=unit_plan.title,
+            position=unit_position,
+        )
+        db.add(unit)
+        db.flush()
+        _create_placements(
+            db,
+            note_id=note_id,
+            syllabus_version_id=version.id,
+            unit_id=unit.id,
+            plans=unit_plan.topics,
+            existing=existing,
+            used_topic_ids=used_topic_ids,
+        )
+    for topic in existing_rows:
+        if topic.id not in used_topic_ids:
+            topic.generation_status = "archived"
+            topic.updated_at = utcnow()
+
+    if payload.instructions is not None:
+        note_data["instructions"] = payload.instructions
+    note_data.setdefault("schema_version", 1)
+    note_data.setdefault("metadata", {})
+    note.note_data = note_data
+    version.parse_status = "completed"
+    version.parse_error = None
+    version.parsed_at = utcnow()
+    db.commit()
+    return _structure(db, note)
+
+
+@router.get("/{note_id}/structure")
+def get_note_structure(
+    note_id: int,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> dict[str, Any]:
+    note = _owned_note(db, note_id, user["id"])
+    return _structure(db, note)
+
+
+@router.get("/{note_id}/syllabus-versions")
+def list_syllabus_versions(
+    note_id: int,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> list[dict[str, Any]]:
+    _owned_note(db, note_id, user["id"])
+    rows = db.scalars(
+        select(NoteSyllabusVersion)
+        .where(NoteSyllabusVersion.note_id == note_id)
+        .order_by(NoteSyllabusVersion.version.desc())
+    ).all()
+    return [{
+        "syllabus_id": row.id,
+        "version": row.version,
+        "source_type": row.source_type,
+        "source_name": row.source_name,
+        "parse_status": row.parse_status,
+        "parse_error": row.parse_error,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "parsed_at": row.parsed_at.isoformat() if row.parsed_at else None,
+    } for row in rows]
+
+
+@router.put("/{note_id}/topics/{topic_id}/content")
+def save_topic_content(
+    note_id: int,
+    topic_id: int,
+    payload: NoteContentUpdate,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> dict[str, Any]:
+    _owned_note(db, note_id, user["id"])
+    topic = db.scalar(
+        select(NoteTopic).where(NoteTopic.id == topic_id, NoteTopic.note_id == note_id)
+    )
+    if topic is None:
+        raise HTTPException(status_code=404, detail="Topic not found.")
+    if topic.content_version != payload.expected_version:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "This topic changed since it was opened. Fetch the latest version before saving.",
+                "current_version": topic.content_version,
+            },
+        )
+    new_version = topic.content_version + 1
+    syllabus = _latest_completed_syllabus(db, note_id)
+    instructions = syllabus.instructions_snapshot if syllabus else {}
+    row = NoteTopicContentVersion(
+        note_id=note_id,
+        topic_id=topic_id,
+        version=new_version,
+        content=payload.content,
+        change_source=payload.change_source,
+        change_summary=payload.change_summary,
+        instructions_snapshot=instructions,
+        changed_by=user["id"],
+    )
+    db.add(row)
+    topic.content_version = new_version
+    topic.generation_status = "completed"
+    topic.generation_error = None
+    topic.updated_at = utcnow()
+    db.commit()
+    return {
+        "topic_id": topic.id,
+        "version": new_version,
+        "generation_status": topic.generation_status,
+        "content": row.content,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+@router.get("/{note_id}/topics/{topic_id}/versions")
+def list_topic_content_versions(
+    note_id: int,
+    topic_id: int,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> list[dict[str, Any]]:
+    _owned_note(db, note_id, user["id"])
+    topic = db.scalar(
+        select(NoteTopic).where(NoteTopic.id == topic_id, NoteTopic.note_id == note_id)
+    )
+    if topic is None:
+        raise HTTPException(status_code=404, detail="Topic not found.")
+    rows = db.scalars(
+        select(NoteTopicContentVersion)
+        .where(NoteTopicContentVersion.topic_id == topic_id)
+        .order_by(NoteTopicContentVersion.version.desc())
+    ).all()
+    return [{
+        "version": row.version,
+        "content": row.content,
+        "change_source": row.change_source,
+        "change_summary": row.change_summary,
+        "changed_by": row.changed_by,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
+
+
+@router.put("/{note_id}/topics/{topic_id}/reading-progress", response_model=NoteReadingProgressOut)
+def update_reading_progress(
+    note_id: int,
+    topic_id: int,
+    payload: NoteReadingProgressUpdate,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> NoteReadingProgressOut:
+    _owned_note(db, note_id, user["id"])
+    topic = db.scalar(
+        select(NoteTopic).where(NoteTopic.id == topic_id, NoteTopic.note_id == note_id)
+    )
+    if topic is None:
+        raise HTTPException(status_code=404, detail="Topic not found.")
+    progress = db.scalar(
+        select(NoteReadingProgress).where(
+            NoteReadingProgress.owner_id == user["id"],
+            NoteReadingProgress.topic_id == topic_id,
+        )
+    )
+    if progress is None:
+        progress = NoteReadingProgress(
+            owner_id=user["id"], note_id=note_id, topic_id=topic_id
+        )
+        db.add(progress)
+    chosen_status = payload.status
+    if chosen_status is None:
+        chosen_status = "completed" if payload.percentage >= 100 else (
+            "in_progress" if payload.percentage > 0 else "not_started"
+        )
+    progress.status = chosen_status
+    progress.percentage = payload.percentage
+    progress.last_section_id = payload.last_section_id
+    progress.last_read_at = utcnow()
+    progress.completed_at = utcnow() if chosen_status == "completed" else None
+    progress.updated_at = utcnow()
+    db.add(NoteReadingEvent(
+        owner_id=user["id"],
+        note_id=note_id,
+        topic_id=topic_id,
+        event_type="completed" if chosen_status == "completed" else "progress_updated",
+        percentage=payload.percentage,
+        section_id=payload.last_section_id,
+    ))
+    db.commit()
+    db.refresh(progress)
+    return NoteReadingProgressOut.model_validate(progress)
+
+
+@router.get("/{note_id}/reading-progress")
+def get_reading_progress(
+    note_id: int,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> list[NoteReadingProgressOut]:
+    _owned_note(db, note_id, user["id"])
+    rows = db.scalars(
+        select(NoteReadingProgress)
+        .where(
+            NoteReadingProgress.note_id == note_id,
+            NoteReadingProgress.owner_id == user["id"],
+        )
+        .order_by(NoteReadingProgress.updated_at.desc())
+    ).all()
+    return [NoteReadingProgressOut.model_validate(row) for row in rows]
