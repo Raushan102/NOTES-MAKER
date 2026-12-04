@@ -207,6 +207,7 @@ def _structure(
             "note_id": note.id,
             "title": note.title,
             "metadata": (note.note_data or {}).get("metadata", {}),
+            "instructions": (note.note_data or {}).get("instructions", {}),
             "syllabus": None,
             "units": [],
         }
@@ -239,6 +240,7 @@ def _structure(
         "note_id": note.id,
         "title": note.title,
         "metadata": (note.note_data or {}).get("metadata", {}),
+        "instructions": (note.note_data or {}).get("instructions", {}),
         "syllabus": {
             "syllabus_id": syllabus.id,
             "version": syllabus.version,
