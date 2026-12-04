@@ -565,3 +565,30 @@ Before using personal student data in production, remaining backend work must
 bind every student-owned record and query to the authenticated Supabase user
 and add matching database access policies. Do not treat the existing demo
 student records as multi-user isolated yet.
+
+
+### Private JSON notes API
+
+The first user-owned persistence API is available at `/api/notes`:
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/notes` | Save a JSON note for the signed-in user |
+| GET | `/api/notes` | List only the signed-in user's notes |
+| GET | `/api/notes/{note_id}` | Read one of the signed-in user's notes |
+| DELETE | `/api/notes/{note_id}` | Delete one of the signed-in user's notes |
+
+All four endpoints require `Authorization: Bearer <access_token>`. Each record
+is assigned the authenticated Supabase user ID by the backend; clients cannot
+choose an owner ID. Queries also filter by owner ID.
+
+After the first backend startup has created the `user_notes` table, run
+`backend/migrations/001_user_notes_rls.sql` in **Supabase Dashboard → SQL
+Editor**. This enables RLS, ties records to `auth.users`, and grants the
+`authenticated` role only the required table operations. For PostgreSQL
+requests, the backend switches to the `authenticated` role and sets the
+verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
+
+The existing demo topic, quiz, chat and syllabus routes have not all been
+migrated to per-user ownership yet. The private `/api/notes` API is isolated;
+do not treat the rest of the demo data model as fully multi-user secure yet.
