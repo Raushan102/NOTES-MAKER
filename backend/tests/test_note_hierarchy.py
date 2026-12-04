@@ -156,3 +156,11 @@ def test_stable_topic_keys_support_non_latin_titles():
     assert hindi != english
     assert hindi != "topic"
     assert _stable_key("  Raster Graphics  ") == english
+    # Equal titles in different units or under different parents must remain
+    # separate topic identities rather than being merged by title alone.
+    assert _stable_key("Introduction", scope_key="unit:1") != _stable_key(
+        "Introduction", scope_key="unit:2"
+    )
+    assert _stable_key("Examples", scope_key="topic:raster") != _stable_key(
+        "Examples", scope_key="topic:vector"
+    )
