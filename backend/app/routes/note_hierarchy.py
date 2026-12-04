@@ -35,6 +35,9 @@ from app.schemas.note_hierarchy import (
 router = APIRouter(prefix="/notes", tags=["note hierarchy"])
 
 NOTE_SYLLABUS_SYSTEM = prompts.SYSTEM_SYLLABUS.replace(
+    f"Student level: {prompts.STUDENT_LEVEL}.",
+    "Do not assume a subject, school level or language. Preserve the subject and language of the supplied syllabus.",
+).replace(
     'Output format: one JSON object with "units": a list of objects, each with "title" and "topics"; each topic has "title" and "prerequisites" (the titles of other topics from the same syllabus that should be studied first, or an empty list).',
     'Output format: one JSON object with "units": a list of objects, each with "title" and "topics". Each topic has "title" and "subtopics"; every subtopic has the same recursive shape, with an empty "subtopics" list when it has no children.',
 ) + """
@@ -210,6 +213,15 @@ def _structure(
             "instructions": (note.note_data or {}).get("instructions", {}),
             "syllabus": None,
             "units": [],
+            "progress_summary": {
+                "total_units": 0,
+                "total_topics": 0,
+                "completed_topics": 0,
+                "pending_topics": 0,
+                "failed_topics": 0,
+                "reading_completed_topics": 0,
+                "average_reading_percentage": 0.0,
+            },
         }
     units = db.scalars(
         select(NoteUnit)
@@ -236,6 +248,34 @@ def _structure(
             "status": _unit_status(statuses),
             "topics": _topic_tree(db, unit_placements, topics),
         })
+
+    reading_rows = db.scalars(
+        select(NoteReadingProgress).where(
+            NoteReadingProgress.note_id == note.id,
+            NoteReadingProgress.owner_id == note.owner_id,
+        )
+    ).all()
+    reading_by_topic = {row.topic_id: row for row in reading_rows}
+    topic_statuses = [row.generation_status for row in topics.values()]
+    total_topics = len(topic_ids)
+    average_reading = (
+        sum(reading_by_topic.get(topic_id).percentage if topic_id in reading_by_topic else 0.0
+            for topic_id in topic_ids) / total_topics
+        if total_topics else 0.0
+    )
+    progress_summary = {
+        "total_units": len(units),
+        "total_topics": total_topics,
+        "completed_topics": sum(value == "completed" for value in topic_statuses),
+        "pending_topics": sum(value in {"pending", "queued", "generating", "needs_update"} for value in topic_statuses),
+        "failed_topics": sum(value == "failed" for value in topic_statuses),
+        "reading_completed_topics": sum(
+            reading_by_topic.get(topic_id) is not None
+            and reading_by_topic[topic_id].status == "completed"
+            for topic_id in topic_ids
+        ),
+        "average_reading_percentage": round(average_reading, 2),
+    }
     return {
         "note_id": note.id,
         "title": note.title,
@@ -251,6 +291,7 @@ def _structure(
             "parsed_at": syllabus.parsed_at.isoformat() if syllabus.parsed_at else None,
         },
         "units": unit_results,
+        "progress_summary": progress_summary,
     }
 
 
