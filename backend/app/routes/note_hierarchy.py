@@ -7,7 +7,7 @@ import unicodedata
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
@@ -390,22 +390,60 @@ def save_topic_content(
     db: Session = Depends(get_user_db),
 ) -> dict[str, Any]:
     _owned_note(db, note_id, user["id"])
-    topic = db.scalar(
-        select(NoteTopic).where(NoteTopic.id == topic_id, NoteTopic.note_id == note_id)
+    current_version = db.scalar(
+        select(NoteTopic.content_version).where(
+            NoteTopic.id == topic_id, NoteTopic.note_id == note_id
+        )
     )
-    if topic is None:
+    if current_version is None:
         raise HTTPException(status_code=404, detail="Topic not found.")
-    if topic.content_version != payload.expected_version:
+    if current_version != payload.expected_version:
         raise HTTPException(
             status_code=409,
             detail={
                 "message": "This topic changed since it was opened. Fetch the latest version before saving.",
-                "current_version": topic.content_version,
+                "current_version": current_version,
             },
         )
-    new_version = topic.content_version + 1
+
+    new_version = payload.expected_version + 1
+    # Atomic compare-and-swap: concurrent DOST/user edits cannot both save
+    # against the same old content version.
+    changed = db.execute(
+        update(NoteTopic)
+        .where(
+            NoteTopic.id == topic_id,
+            NoteTopic.note_id == note_id,
+            NoteTopic.content_version == payload.expected_version,
+        )
+        .values(
+            content_version=new_version,
+            generation_status="completed",
+            generation_error=None,
+            updated_at=utcnow(),
+        )
+    )
+    if changed.rowcount != 1:
+        db.rollback()
+        latest_version = db.scalar(
+            select(NoteTopic.content_version).where(
+                NoteTopic.id == topic_id, NoteTopic.note_id == note_id
+            )
+        )
+        if latest_version is None:
+            raise HTTPException(status_code=404, detail="Topic not found.")
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "This topic changed while you were saving. Fetch the latest version before retrying.",
+                "current_version": latest_version,
+            },
+        )
+
     syllabus = _latest_completed_syllabus(db, note_id)
-    instructions = syllabus.instructions_snapshot if syllabus else {}
+    instructions = (note.note_data or {}).get("instructions") or (
+        syllabus.instructions_snapshot if syllabus else {}
+    )
     row = NoteTopicContentVersion(
         note_id=note_id,
         topic_id=topic_id,
@@ -417,10 +455,6 @@ def save_topic_content(
         changed_by=user["id"],
     )
     db.add(row)
-    topic.content_version = new_version
-    topic.generation_status = "completed"
-    topic.generation_error = None
-    topic.updated_at = utcnow()
     db.commit()
     return {
         "topic_id": topic.id,
