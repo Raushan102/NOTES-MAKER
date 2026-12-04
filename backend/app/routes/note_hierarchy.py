@@ -102,7 +102,7 @@ def _create_placements(
         # The first occurrence keeps the ordinary stable key. Repeated
         # same-title siblings receive distinct identities instead of sharing
         # one topic/content record.
-        identity_scope = scope_key if occurrence == 1 else f"{scope_key}#duplicate:{occurrence}"
+        identity_scope = scope_key if occurrence == 1 else f"{scope_key}#sibling-duplicate:{occurrence}"
         key = _stable_key(plan.title, scope_key=identity_scope)
         topic = existing.get(key)
         if topic is None:
@@ -467,7 +467,7 @@ async def create_note_syllabus(
             unit_occurrence = unit_occurrences[normalized_unit_title]
             unit_scope = _stable_key(unit_plan.title)
             if unit_occurrence > 1:
-                unit_scope = f"{unit_scope}#duplicate:{unit_occurrence}"
+                unit_scope = f"{unit_scope}#unit-duplicate:{unit_occurrence}"
             unit = NoteUnit(
                 note_id=note_id,
                 syllabus_version_id=version.id,
