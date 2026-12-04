@@ -34,7 +34,7 @@ def create_note(
 @router.get("", response_model=list[UserNoteOut])
 def list_notes(
     limit: int = Query(default=50, ge=1, le=100),
-    user: dict = Depends(__import__("app.auth", fromlist=["get_current_user"]).get_current_user),
+    user: dict = Depends(get_current_user),
     db: Session = Depends(get_user_db),
 ) -> list[UserNoteOut]:
     rows = db.scalars(
@@ -49,7 +49,7 @@ def list_notes(
 @router.get("/{note_id}", response_model=UserNoteOut)
 def get_note(
     note_id: int,
-    user: dict = Depends(__import__("app.auth", fromlist=["get_current_user"]).get_current_user),
+    user: dict = Depends(get_current_user),
     db: Session = Depends(get_user_db),
 ) -> UserNoteOut:
     row = db.scalar(
@@ -63,7 +63,7 @@ def get_note(
 @router.delete("/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_note(
     note_id: int,
-    user: dict = Depends(__import__("app.auth", fromlist=["get_current_user"]).get_current_user),
+    user: dict = Depends(get_current_user),
     db: Session = Depends(get_user_db),
 ) -> Response:
     row = db.scalar(
