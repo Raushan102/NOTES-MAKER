@@ -139,6 +139,7 @@ def test_logout_revokes_authenticated_session(client, monkeypatch):
         return {}
 
     monkeypatch.setattr("app.routes.auth.supabase_auth_request", fake_request)
+    monkeypatch.setattr("app.auth.supabase_auth_request", fake_request)
     response = client.post("/api/auth/logout", headers={"Authorization": "Bearer access-token"})
     assert response.status_code == 200
     assert calls[-1] == ("POST", "/logout", "access-token")
