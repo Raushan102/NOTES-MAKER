@@ -159,6 +159,8 @@ def _topic_tree(
     db: Session,
     placements: list[NoteTopicPlacement],
     topics: dict[int, NoteTopic],
+    note_id: int,
+    syllabus_version_number: int,
     parent_id: int | None = None,
 ) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
@@ -168,14 +170,24 @@ def _topic_tree(
     )
     for placement in children:
         topic = topics[placement.topic_id]
-        content_row = None
-        if topic.content_version:
-            content_row = db.scalar(
-                select(NoteTopicContentVersion).where(
-                    NoteTopicContentVersion.topic_id == topic.id,
-                    NoteTopicContentVersion.version == topic.content_version,
-                )
+        # A historical syllabus view must never expose content first
+        # created under a later syllabus revision. Keep the most recent
+        # content revision whose source syllabus is this version or earlier.
+        content_row = db.scalar(
+            select(NoteTopicContentVersion)
+            .join(
+                NoteSyllabusVersion,
+                NoteTopicContentVersion.syllabus_version_id == NoteSyllabusVersion.id,
             )
+            .where(
+                NoteTopicContentVersion.note_id == note_id,
+                NoteTopicContentVersion.topic_id == topic.id,
+                NoteSyllabusVersion.note_id == note_id,
+                NoteSyllabusVersion.version <= syllabus_version_number,
+            )
+            .order_by(NoteTopicContentVersion.version.desc())
+            .limit(1)
+        )
         result.append({
             "topic_id": topic.id,
             "placement_id": placement.id,
@@ -188,7 +200,7 @@ def _topic_tree(
                 "updated_at": topic.updated_at.isoformat() if topic.updated_at else None,
             },
             "content": content_row.content if content_row else None,
-            "subtopics": _topic_tree(db, placements, topics, placement.id),
+            "subtopics": _topic_tree(db, placements, topics, note_id, syllabus_version_number, placement.id),
         })
     return result
 
@@ -265,7 +277,7 @@ def _structure(
             "title": unit.title,
             "position": unit.position,
             "status": _unit_status(statuses),
-            "topics": _topic_tree(db, unit_placements, topics),
+            "topics": _topic_tree(db, unit_placements, topics, note.id, syllabus.version),
         })
 
     reading_rows = db.scalars(
@@ -593,6 +605,7 @@ def save_topic_content(
     row = NoteTopicContentVersion(
         note_id=note_id,
         topic_id=topic_id,
+        syllabus_version_id=syllabus.id if syllabus else None,
         version=new_version,
         content=payload.content,
         change_source=payload.change_source,
@@ -634,6 +647,7 @@ def list_topic_content_versions(
         "content": row.content,
         "change_source": row.change_source,
         "change_summary": row.change_summary,
+        "syllabus_version_id": row.syllabus_version_id,
         "changed_by": row.changed_by,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     } for row in rows]
