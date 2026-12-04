@@ -659,13 +659,28 @@ def save_topic_content(
     db: Session = Depends(get_user_db),
 ) -> dict[str, Any]:
     note = _owned_note(db, note_id, user["id"])
-    current_version = db.scalar(
-        select(NoteTopic.content_version).where(
-            NoteTopic.id == topic_id, NoteTopic.note_id == note_id
+    topic = db.scalar(
+        select(NoteTopic).where(
+            NoteTopic.id == topic_id,
+            NoteTopic.note_id == note_id,
         )
     )
-    if current_version is None:
+    if topic is None:
         raise HTTPException(status_code=404, detail="Topic not found.")
+    syllabus = _latest_completed_syllabus(db, note_id)
+    is_in_current_syllabus = syllabus is not None and db.scalar(
+        select(NoteTopicPlacement.id).where(
+            NoteTopicPlacement.note_id == note_id,
+            NoteTopicPlacement.syllabus_version_id == syllabus.id,
+            NoteTopicPlacement.topic_id == topic_id,
+        ).limit(1)
+    ) is not None
+    if not is_in_current_syllabus or topic.generation_status == "archived":
+        raise HTTPException(
+            status_code=409,
+            detail="This topic is archived and cannot be edited through the current syllabus.",
+        )
+    current_version = topic.content_version
     if current_version != payload.expected_version:
         raise HTTPException(
             status_code=409,
@@ -709,7 +724,6 @@ def save_topic_content(
             },
         )
 
-    syllabus = _latest_completed_syllabus(db, note_id)
     note_data = note.note_data or {}
     if isinstance(note_data.get("instructions"), dict):
         instructions = note_data["instructions"]
