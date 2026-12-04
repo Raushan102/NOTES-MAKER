@@ -507,8 +507,17 @@ async def create_note_syllabus(
                 topic.updated_at = utcnow()
 
         if payload.instructions is not None:
-            note_data["instructions"] = payload.instructions
-            note.note_data = note_data
+            # Reload the JSON document after the AI call so unrelated metadata
+            # edits made while parsing are not overwritten by this request.
+            latest_note_data = db.scalar(
+                select(UserNote.note_data).where(
+                    UserNote.id == note_id,
+                    UserNote.owner_id == user["id"],
+                )
+            )
+            updated_note_data = dict(latest_note_data or {})
+            updated_note_data["instructions"] = payload.instructions
+            note.note_data = updated_note_data
         version.parse_status = "completed"
         version.parse_error = None
         version.parsed_at = utcnow()
