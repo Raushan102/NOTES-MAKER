@@ -46,7 +46,15 @@ def _load_seed_if_empty() -> None:
         logger.info("empty database: loaded the seed content for %s topics", result["topics"])
 
 
-app = FastAPI(title="Notes Maker API", version=__version__, lifespan=lifespan)
+app = FastAPI(
+    title="Notes Maker API",
+    version=__version__,
+    lifespan=lifespan,
+    # The API does not configure OpenTelemetry providers/exporters. Disable
+    # FastAPI's optional native telemetry middleware so installing the
+    # framework's OpenTelemetry extra indirectly cannot break every request.
+    telemetry={"tracing": False, "metrics": False, "logs": False},
+)
 
 
 async def limit_body_size(request: Request, call_next: Any) -> Any:
