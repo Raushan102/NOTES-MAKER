@@ -96,6 +96,28 @@ def test_syllabus_builds_nested_pending_tree_and_reuses_unchanged_topics(client,
     assert "Unit 1: Introduction" in old_source.json()["raw_text"]
 
 
+def test_duplicate_topic_titles_in_different_units_remain_separate(client, monkeypatch):
+    from app.routes import note_hierarchy
+
+    async def duplicate_title_plan(*_args, **_kwargs):
+        return NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Unit A", topics=[NoteTopicPlan(title="Introduction")]),
+            NoteUnitPlan(title="Unit B", topics=[NoteTopicPlan(title="Introduction")]),
+        ])
+
+    monkeypatch.setattr(note_hierarchy, "call_structured", duplicate_title_plan)
+    authenticate(USER_A)
+    note_id = create_note(client)
+    response = client.post(
+        f"/api/notes/{note_id}/syllabus",
+        json={"text": "Two units both contain an Introduction topic."},
+    )
+    assert response.status_code == 201, response.text
+    first_id = response.json()["units"][0]["topics"][0]["topic_id"]
+    second_id = response.json()["units"][1]["topics"][0]["topic_id"]
+    assert first_id != second_id
+
+
 def test_topic_content_versions_use_compare_and_swap(client, parsed_plan):
     authenticate(USER_A)
     note_id = create_note(client)
