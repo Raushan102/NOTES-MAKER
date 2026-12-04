@@ -47,7 +47,10 @@ def _database_file() -> Iterator[None]:
 
     engine.dispose()
     for suffix in ("", "-wal", "-shm"):
-        Path(f"{TEST_DB}{suffix}").unlink(missing_ok=True)
+        try:
+            Path(f"{TEST_DB}{suffix}").unlink(missing_ok=True)
+        except PermissionError:
+            pass  # a leftover temp file is harmless
 
 
 @pytest.fixture(autouse=True)
