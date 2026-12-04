@@ -211,16 +211,29 @@ def _topic_tree(
             .order_by(NoteTopicContentVersion.version.desc())
             .limit(1)
         )
+        if include_unlinked_content:
+            displayed_status = topic.generation_status
+            displayed_version = topic.content_version
+            displayed_error = topic.generation_error
+            displayed_updated_at = topic.updated_at.isoformat() if topic.updated_at else None
+        else:
+            # Generation state is not separately historized yet. Derive the
+            # historical view from the content revision available at that
+            # syllabus version instead of leaking today's topic state.
+            displayed_status = "completed" if content_row is not None else "pending"
+            displayed_version = content_row.version if content_row is not None else 0
+            displayed_error = None
+            displayed_updated_at = None
         result.append({
             "topic_id": topic.id,
             "placement_id": placement.id,
             "title": placement.title,
             "position": placement.position,
             "generation": {
-                "status": topic.generation_status,
-                "content_version": topic.content_version,
-                "error": topic.generation_error,
-                "updated_at": topic.updated_at.isoformat() if topic.updated_at else None,
+                "status": displayed_status,
+                "content_version": displayed_version,
+                "error": displayed_error,
+                "updated_at": displayed_updated_at,
             },
             "content": content_row.content if content_row else None,
             "subtopics": _topic_tree(
