@@ -333,6 +333,30 @@ def _structure(
     reading_by_topic = {row.topic_id: row for row in reading_rows}
     topic_statuses = [row.generation_status for row in topics.values()]
     total_topics = len(topic_ids)
+    if include_unlinked_content:
+        completed_topics = sum(value == "completed" for value in topic_statuses)
+        pending_topics = sum(
+            value in {"pending", "queued", "generating", "needs_update"}
+            for value in topic_statuses
+        )
+        failed_topics = sum(value == "failed" for value in topic_statuses)
+    else:
+        historically_completed_ids = set(db.scalars(
+            select(NoteTopicContentVersion.topic_id)
+            .join(
+                NoteSyllabusVersion,
+                NoteTopicContentVersion.syllabus_version_id == NoteSyllabusVersion.id,
+            )
+            .where(
+                NoteTopicContentVersion.note_id == note.id,
+                NoteSyllabusVersion.note_id == note.id,
+                NoteSyllabusVersion.version <= syllabus.version,
+            )
+            .distinct()
+        ).all())
+        completed_topics = len(topic_ids & historically_completed_ids)
+        pending_topics = total_topics - completed_topics
+        failed_topics = 0
     average_reading = (
         sum(reading_by_topic.get(topic_id).percentage if topic_id in reading_by_topic else 0.0
             for topic_id in topic_ids) / total_topics
@@ -341,9 +365,9 @@ def _structure(
     progress_summary = {
         "total_units": len(units),
         "total_topics": total_topics,
-        "completed_topics": sum(value == "completed" for value in topic_statuses),
-        "pending_topics": sum(value in {"pending", "queued", "generating", "needs_update"} for value in topic_statuses),
-        "failed_topics": sum(value == "failed" for value in topic_statuses),
+        "completed_topics": completed_topics,
+        "pending_topics": pending_topics,
+        "failed_topics": failed_topics,
         "reading_completed_topics": sum(
             reading_by_topic.get(topic_id) is not None
             and reading_by_topic[topic_id].status == "completed"
