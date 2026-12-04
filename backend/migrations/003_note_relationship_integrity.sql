@@ -77,3 +77,18 @@ ALTER TABLE public.note_reading_events
 
 -- RLS remains the user-facing access boundary. Composite foreign keys above
 -- are an additional integrity boundary, not a replacement for RLS.
+
+-- Record the completed migration level. The backend checks this marker before
+-- serving requests, so partially migrated PostgreSQL databases fail closed.
+CREATE TABLE IF NOT EXISTS public.note_schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name VARCHAR(120) NOT NULL,
+    applied_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+);
+
+INSERT INTO public.note_schema_migrations (version, name)
+VALUES
+    (1, 'user_notes_rls'),
+    (2, 'structured_user_notes'),
+    (3, 'note_relationship_integrity')
+ON CONFLICT (version) DO NOTHING;
