@@ -334,7 +334,10 @@ def test_historical_structure_does_not_show_content_from_later_syllabus(client, 
     assert current.json()["units"][0]["topics"][0]["content"] == {
         "body": "Created for version two"
     }
-    assert historical.json()["units"][0]["topics"][0]["content"] is None
+    historical_topic = historical.json()["units"][0]["topics"][0]
+    assert historical_topic["content"] is None
+    assert historical_topic["generation"]["status"] == "pending"
+    assert historical_topic["generation"]["content_version"] == 0
 
 
 def test_unchanged_child_keeps_identity_when_parent_title_changes(client, monkeypatch):
