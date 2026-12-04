@@ -1,6 +1,7 @@
 """Generate the four demo topics with the configured model.
 
     python -m app.generate_all               # replace the seed content in the database
+    python -m app.generate_all --only binary-search   # one topic only (a quick, cheap test)
     python -m app.generate_all --write-seed  # also write approved notes and questions into seed_content.json
 
 Every topic goes through the content graph. A topic is replaced only when
@@ -65,10 +66,23 @@ def main() -> None:
         action="store_true",
         help="also copy the approved notes and questions into seed_content.json",
     )
+    parser.add_argument(
+        "--only",
+        action="append",
+        metavar="SLUG",
+        help="generate only this topic (repeat the option for more than one)",
+    )
     args = parser.parse_args()
 
+    slugs = tracer_keys()
+    if args.only:
+        unknown = [slug for slug in args.only if slug not in slugs]
+        if unknown:
+            parser.error(f"unknown topic: {', '.join(unknown)}. Choose from: {', '.join(slugs)}")
+        slugs = [slug for slug in slugs if slug in args.only]
+
     load_seed()  # make sure the topics and the fallback content exist
-    results = asyncio.run(generate_all(tracer_keys()))
+    results = asyncio.run(generate_all(slugs))
     approved = {slug for slug, status in results.items() if status == "approved"}
     print("\nsummary:")
     for slug, status in results.items():
