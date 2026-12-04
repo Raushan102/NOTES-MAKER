@@ -14,6 +14,7 @@ seed fallback.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from collections.abc import AsyncIterator, Callable
@@ -26,8 +27,9 @@ from tenacity import AsyncRetrying, retry_if_exception_type, stop_after_attempt,
 
 from app.config import get_settings
 from app.errors import (
-    AIConfigurationError,
+    AIBadKeyError,
     AIError,
+    AIModelNotFoundError,
     AIProviderError,
     AIQuotaError,
     AIRateLimitError,
@@ -36,6 +38,8 @@ from app.errors import (
     AIValidationError,
 )
 from app.llm import factory, usage
+
+logger = logging.getLogger("app.ai")
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -83,12 +87,9 @@ def classify_exception(exc: BaseException) -> AIError:
     if names & _TIMEOUT_NAMES:
         return AITimeoutError("The AI provider did not answer in time.")
     if names & _NOT_FOUND_NAMES:
-        return AIConfigurationError(
-            "The AI provider does not know the configured model name. "
-            "Check MODEL_NOTES, MODEL_QUIZ, MODEL_REVIEW and MODEL_CHAT in .env."
-        )
+        return AIModelNotFoundError()
     if names & _AUTH_NAMES:
-        return AIProviderError("The AI provider rejected the API key. Check the key in .env.")
+        return AIBadKeyError()
     if names & _TRANSIENT_NAMES:
         return AITransientError()
     return AIProviderError("The AI provider request failed.")
@@ -191,22 +192,21 @@ async def _invoke_model(runnable: Any, messages: list[BaseMessage], role: str, m
     return result
 
 
-async def call_structured(
+def _model_label(llm: Any, role: str) -> str:
+    """'provider/model' of the model that actually answered."""
+    return f"{get_settings().model_provider}/{factory.model_name(llm, role)}"
+
+
+async def _ask(
+    llm: Any,
     role: str,
     system_prompt: str,
     user_content: str,
     schema: type[T],
-    *,
-    validate: Callable[[T], None] | None = None,
+    validate: Callable[[T], None] | None,
+    attempts: int,
 ) -> T:
-    """Ask the model for `schema` and return a validated instance.
-
-    `validate` is an optional extra check (for example "one narration per
-    step"). A ValueError from it is treated like a schema validation error and
-    sent back to the model on the next retry.
-    """
-    settings = get_settings()
-    llm = factory.get_llm(role)
+    """Ask one model for `schema`. `attempts` is how many times it may be tried."""
     model = factory.model_name(llm, role)
     try:
         runnable = llm.with_structured_output(schema, include_raw=True)
@@ -217,11 +217,11 @@ async def call_structured(
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_content),
     ]
-    attempts = settings.max_retries + 1
     last_error: Exception | None = None
     for attempt in range(attempts):
         try:
-            result = await _with_backoff(_invoke_model)(runnable, messages, role, model)
+            call = _with_backoff(_invoke_model) if attempts > 1 else _invoke_model
+            result = await call(runnable, messages, role, model)
             _, parsed, parsing_error = _split_result(result)
             if parsing_error is not None:
                 raise parsing_error
@@ -233,10 +233,6 @@ async def call_structured(
             last_error = exc
             if attempt + 1 < attempts:
                 messages.append(HumanMessage(content=_feedback(exc)))
-        except AIRateLimitError as exc:
-            raise AIQuotaError(
-                "The AI provider's rate limit or daily quota is used up. Try again later."
-            ) from exc
         except AIError:
             raise
         except Exception as exc:
@@ -247,10 +243,74 @@ async def call_structured(
     )
 
 
-async def stream_chat(role: str, system_prompt: str, user_content: str) -> AsyncIterator[str]:
-    """Stream the reply token by token. Yields plain text pieces."""
+def _final_error(exc: AIError) -> AIError:
+    """The error raised after the last retry.
+
+    A rate limit that never cleared is reported as a used-up quota, which is
+    what it usually means on a free tier.
+    """
+    if isinstance(exc, AIRateLimitError):
+        return AIQuotaError(
+            "The AI provider's rate limit or daily quota is used up. Try again later.",
+            reason="rate_limited",
+        )
+    return exc
+
+
+async def call_structured(
+    role: str,
+    system_prompt: str,
+    user_content: str,
+    schema: type[T],
+    *,
+    validate: Callable[[T], None] | None = None,
+    used: dict[str, str] | None = None,
+) -> T:
+    """Ask the model for `schema` and return a validated instance.
+
+    `validate` is an optional extra check (for example "one narration per
+    step"). A ValueError from it is treated like a schema validation error and
+    sent back to the model on the next retry.
+
+    When the model stays rate limited or busy after the normal retries and
+    MODEL_FALLBACK names another model, that model is tried once more.
+    `used`, when given, receives the "provider/model" that answered.
+    """
     settings = get_settings()
     llm = factory.get_llm(role)
+    try:
+        value = await _ask(llm, role, system_prompt, user_content, schema, validate, settings.max_retries + 1)
+    except RETRYABLE as exc:
+        if not settings.model_fallback:
+            raise _final_error(exc) from exc
+        logger.warning(
+            "role %s: %s from %s after the normal retries, trying the fallback model %s",
+            role,
+            type(exc).__name__,
+            factory.model_name(llm, role),
+            settings.model_fallback,
+        )
+        llm = factory.get_llm(role, model=settings.model_fallback)
+        try:
+            value = await _ask(llm, role, system_prompt, user_content, schema, validate, 1)
+        except RETRYABLE as retry_exc:
+            raise _final_error(retry_exc) from retry_exc
+    if used is not None:
+        used["model"] = _model_label(llm, role)
+    return value
+
+
+async def _stream(
+    llm: Any,
+    role: str,
+    system_prompt: str,
+    user_content: str,
+    *,
+    retries: bool,
+    state: dict[str, bool],
+) -> AsyncIterator[str]:
+    """Stream one model's reply. `state["yielded"]` tells whether text was sent."""
+    settings = get_settings()
     model = factory.model_name(llm, role)
     messages: list[BaseMessage] = [
         SystemMessage(content=system_prompt),
@@ -270,18 +330,15 @@ async def stream_chat(role: str, system_prompt: str, user_content: str) -> Async
     try:
         async with get_semaphore():
             async with asyncio.timeout(settings.llm_timeout_seconds):
-                try:
-                    stream, chunk = await _with_backoff(_start)()
-                except AIRateLimitError as exc:
-                    raise AIQuotaError(
-                        "The AI provider's rate limit or daily quota is used up. Try again later."
-                    ) from exc
+                start = _with_backoff(_start) if retries else _start
+                stream, chunk = await start()
                 while chunk is not None:
                     found = usage.extract(chunk)
                     tokens["input_tokens"] += found["input_tokens"]
                     tokens["output_tokens"] += found["output_tokens"]
                     text = _text_of(getattr(chunk, "content", None))
                     if text:
+                        state["yielded"] = True
                         yield text
                     try:
                         chunk = await stream.__anext__()
@@ -307,3 +364,34 @@ async def stream_chat(role: str, system_prompt: str, user_content: str) -> Async
         ok=True,
         seconds=time.perf_counter() - started,
     )
+
+
+async def stream_chat(role: str, system_prompt: str, user_content: str) -> AsyncIterator[str]:
+    """Stream the reply token by token. Yields plain text pieces.
+
+    If the model is rate limited or busy before the first token and
+    MODEL_FALLBACK names another model, that model is tried once more.
+    """
+    llm = factory.get_llm(role)
+    state = {"yielded": False}
+    try:
+        async for piece in _stream(llm, role, system_prompt, user_content, retries=True, state=state):
+            yield piece
+        return
+    except RETRYABLE as exc:
+        fallback = get_settings().model_fallback
+        if not fallback or state["yielded"]:
+            raise _final_error(exc) from exc
+        logger.warning(
+            "role %s: %s from %s after the normal retries, trying the fallback model %s",
+            role,
+            type(exc).__name__,
+            factory.model_name(llm, role),
+            fallback,
+        )
+    llm = factory.get_llm(role, model=fallback)
+    try:
+        async for piece in _stream(llm, role, system_prompt, user_content, retries=False, state=state):
+            yield piece
+    except RETRYABLE as exc:
+        raise _final_error(exc) from exc

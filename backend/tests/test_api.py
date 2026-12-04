@@ -110,6 +110,54 @@ def test_health(client) -> None:
     assert "test-key" not in str(body)
 
 
+def test_ai_check_calls_every_role_once(client, seeded, fake_llm) -> None:
+    fake_llm.defaults["Ping"] = {"ok": True}
+    fake_llm.chat_reply = "ok"
+    body = client.post("/api/health/ai-check").json()
+    assert [item["role"] for item in body["results"]] == ["notes", "quiz", "review", "chat"]
+    assert all(item["ok"] and item["reason"] is None for item in body["results"])
+    assert all(item["model"] == "fake-model" and item["seconds"] >= 0 for item in body["results"])
+    assert fake_llm.calls_for("Ping") == 3
+    assert len(fake_llm.calls) == 4  # three structured calls and one chat stream
+    assert body["generation_left"] == 30 - 4  # one use per role
+    assert "test-key" not in str(body)
+
+
+def test_ai_check_reports_a_reason_for_every_failed_role(client, seeded, no_ai) -> None:
+    body = client.post("/api/health/ai-check").json()
+    assert [(item["role"], item["ok"], item["reason"]) for item in body["results"]] == [
+        (role, False, "not_configured") for role in ("notes", "quiz", "review", "chat")
+    ]
+    assert "test-key" not in str(body)
+
+
+def test_ai_check_reports_a_rate_limit(client, seeded, fake_llm, fast_backoff) -> None:
+    from app.errors import AIRateLimitError
+
+    fake_llm.answer("Ping", AIRateLimitError())
+    fake_llm.chat_reply = "ok"
+    results = {
+        item["role"]: item for item in client.post("/api/health/ai-check").json()["results"]
+    }
+    assert results["notes"]["ok"] is False and results["notes"]["reason"] == "rate_limited"
+    assert results["quiz"]["ok"] is False and results["review"]["ok"] is False
+    assert results["chat"]["ok"] is True and results["chat"]["reason"] is None
+
+
+def test_ai_check_counts_one_use_per_role(client, seeded, no_ai, settings_override) -> None:
+    settings_override(daily_generate_limit=4)
+    assert client.post("/api/health/ai-check").status_code == 200
+    assert client.get("/api/health").json()["limits"]["generation_left"] == 0
+    assert client.post("/api/topics/binary-search/generate").status_code == 429
+
+
+def test_ai_check_stops_at_the_daily_limit(client, seeded, no_ai, settings_override) -> None:
+    settings_override(daily_generate_limit=2)
+    response = client.post("/api/health/ai-check")
+    assert response.status_code == 429
+    assert response.json()["code"] == "limit_reached"
+
+
 def test_topics_and_lesson_without_any_ai(client, seeded, no_ai) -> None:
     topics = client.get("/api/topics").json()
     assert [topic["slug"] for topic in topics] == [

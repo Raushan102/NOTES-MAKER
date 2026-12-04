@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
 from app.db import SessionLocal
+from app.errors import AIRateLimitError
 from app.llm import prompts
 from app.models import STUDENT_ID, ChatMessage, TopicPerformance
 from app.services import chat as chat_service
@@ -28,6 +31,7 @@ def test_chat_streams_a_reply_about_the_current_step(client, seeded, fake_llm) -
     events = ask(client, topic_slug="binary-search", step=4)
     assert [event["event"] for event in events][-1] == "chat.done"
     assert events[-1]["data"]["offline"] is False
+    assert events[-1]["data"]["offline_reason"] is None
     assert reply_of(events) == events[-1]["data"]["reply"]
     assert fact in events[-1]["data"]["reply"]  # Dost talks about the step on screen
 
@@ -69,16 +73,36 @@ def test_chat_offline_reply_when_the_ai_is_unavailable(client, seeded, no_ai) ->
     events = ask(client, topic_slug="bubble-sort", step=1)
     assert events[-1]["event"] == "chat.done"
     assert events[-1]["data"]["offline"] is True
+    assert events[-1]["data"]["offline_reason"] == "not_configured"
     assert fact in events[-1]["data"]["reply"]
     assert "Traceback" not in events[-1]["data"]["reply"]
     history = client.get("/api/chat/history").json()["messages"]
     assert [message["role"] for message in history] == ["user", "assistant"]
 
 
+def test_chat_offline_reason_after_a_rate_limit(client, seeded, fake_llm, fast_backoff) -> None:
+    fake_llm.start_errors = [AIRateLimitError()] * 3  # the start fails on every retry
+    events = ask(client, topic_slug="bubble-sort", step=1)
+    assert events[-1]["data"]["offline"] is True
+    assert events[-1]["data"]["offline_reason"] == "rate_limited"
+
+
+def test_chat_fallback_is_logged_once_with_the_error_class(
+    client, seeded, no_ai, caplog
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="app.chat"):
+        ask(client)
+    lines = [record.getMessage() for record in caplog.records if record.name == "app.chat"]
+    assert len(lines) == 1
+    assert "AIConfigurationError" in lines[0]
+    assert "test-key" not in lines[0]
+
+
 def test_chat_error_event_when_fallback_is_off(client, seeded, no_ai, settings_override) -> None:
     settings_override(use_seed_fallback=False)
     events = ask(client, topic_slug="bubble-sort", step=1)
     assert [event["event"] for event in events] == ["chat.error"]
+    assert events[0]["data"]["reason"] == "not_configured"
     assert "Traceback" not in events[0]["data"]["message"]
     history = client.get("/api/chat/history").json()["messages"]
     assert [message["role"] for message in history] == ["user"]  # no reply was saved

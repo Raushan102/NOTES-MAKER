@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     model_quiz: str = ""
     model_review: str = ""
     model_chat: str = ""
+    # Optional second model: tried once when the first is busy or rate limited.
+    model_fallback: str = ""
 
     # --- Reliability -----------------------------------------------------
     max_retries: int = Field(default=2, ge=0, le=5)

@@ -1,5 +1,12 @@
+.env
+.env.local
+*.db
+*.db-wal
+*.db-shm
 .venv/
 venv/
+node_modules/
+.next/
 __pycache__/
 *.py[cod]
 .pytest_cache/

@@ -1,0 +1,66 @@
+"""The startup step that adds new columns to an existing SQLite file."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from sqlalchemy import create_engine, text
+
+from app.db import add_missing_columns
+
+
+def old_database(path: Path) -> None:
+    """A database file from before the topics.active and jobs.reason columns."""
+    engine = create_engine(f"sqlite:///{path}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE topics (id INTEGER PRIMARY KEY, slug VARCHAR(80) NOT NULL, "
+            "title VARCHAR(200) NOT NULL)"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO topics (slug, title) VALUES ('linear-search', 'Linear Search')"
+        )
+        connection.exec_driver_sql(
+            "CREATE TABLE jobs (id INTEGER PRIMARY KEY, type VARCHAR(20) NOT NULL)"
+        )
+        connection.exec_driver_sql("INSERT INTO jobs (type) VALUES ('content')")
+    engine.dispose()
+
+
+def columns_of(engine, table: str) -> set[str]:
+    with engine.connect() as connection:
+        return {row[1] for row in connection.exec_driver_sql(f"PRAGMA table_info({table})")}
+
+
+def test_missing_columns_are_added_and_the_rows_stay(tmp_path: Path) -> None:
+    path = tmp_path / "old.db"
+    old_database(path)
+
+    engine = create_engine(f"sqlite:///{path}")
+    add_missing_columns(engine)
+    assert "active" in columns_of(engine, "topics")
+    assert {"reason", "detail"} <= columns_of(engine, "jobs")
+    with engine.connect() as connection:
+        topics = connection.execute(text("SELECT slug, title, active FROM topics")).all()
+        jobs = connection.execute(text("SELECT type, reason, detail FROM jobs")).all()
+    engine.dispose()
+    assert topics == [("linear-search", "Linear Search", 1)]
+    assert jobs == [("content", None, None)]
+
+
+def test_adding_the_columns_twice_changes_nothing(tmp_path: Path) -> None:
+    path = tmp_path / "old.db"
+    old_database(path)
+    engine = create_engine(f"sqlite:///{path}")
+    add_missing_columns(engine)
+    before = columns_of(engine, "topics")
+    add_missing_columns(engine)
+    assert columns_of(engine, "topics") == before
+    engine.dispose()
+
+
+def test_a_missing_table_is_skipped(tmp_path: Path) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'empty.db'}")
+    add_missing_columns(engine)  # no topics or jobs table yet: nothing to do
+    assert columns_of(engine, "topics") == set()
+    engine.dispose()

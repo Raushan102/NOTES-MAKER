@@ -11,9 +11,12 @@ class AppError(Exception):
     status_code = 500
     code = "internal_error"
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, reason: str | None = None) -> None:
         super().__init__(message)
         self.message = message
+        # A short code that says why the AI failed, for example rate_limited.
+        # It is not the HTTP code; see app/llm/reasons.py.
+        self.reason = reason
 
 
 class InvalidInputError(AppError):
@@ -47,8 +50,8 @@ class AIError(AppError):
 class AIProviderError(AIError):
     """The provider call failed (network, server error, bad key, timeout)."""
 
-    def __init__(self, message: str = "The AI provider request failed.") -> None:
-        super().__init__(message)
+    def __init__(self, message: str = "The AI provider request failed.", reason: str | None = None) -> None:
+        super().__init__(message, reason)
 
 
 class AITimeoutError(AIProviderError):
@@ -60,6 +63,13 @@ class AIValidationError(AIProviderError):
     """The model returned data that did not pass validation, even after retries."""
 
     def __init__(self, message: str = "The AI returned an answer that did not pass validation.") -> None:
+        super().__init__(message)
+
+
+class AIBadKeyError(AIProviderError):
+    """The provider rejected the API key."""
+
+    def __init__(self, message: str = "The AI provider rejected the API key. Check the key in .env.") -> None:
         super().__init__(message)
 
 
@@ -90,8 +100,12 @@ class AIUnavailableError(AIError):
 class AIQuotaError(AIUnavailableError):
     """Provider quota, daily limit or spending limit reached."""
 
-    def __init__(self, message: str = "The AI provider quota is used up for now.") -> None:
-        super().__init__(message)
+    def __init__(
+        self,
+        message: str = "The AI provider quota is used up for now.",
+        reason: str = "quota_exceeded",
+    ) -> None:
+        super().__init__(message, reason)
 
 
 class AIConfigurationError(AIUnavailableError):
@@ -101,9 +115,18 @@ class AIConfigurationError(AIUnavailableError):
         super().__init__(message)
 
 
+class AIModelNotFoundError(AIConfigurationError):
+    """The provider does not know the configured model name."""
+
+    def __init__(
+        self,
+        message: str = "The AI provider does not know the configured model name. Check the MODEL_* settings in .env.",
+    ) -> None:
+        super().__init__(message)
+
+
 class NoFallbackError(AppError):
     """Generation failed and there is no seed content for this topic."""
 
     status_code = 500
     code = "no_fallback"
-

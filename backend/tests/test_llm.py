@@ -15,13 +15,14 @@ from app.errors import (
     AIQuotaError,
     AIRateLimitError,
     AITimeoutError,
+    AITransientError,
     AIValidationError,
 )
 from app.llm import factory, prompts, retry
 from app.llm.usage import extract
 from app.models import UsageLog
 from app.schemas.quiz import QuestionSet
-from tests.fakes import make_question
+from tests.fakes import FakeLLM, make_question
 
 QUESTIONS = {"questions": [make_question(f"Question number {index}") for index in range(5)]}
 BAD_QUESTIONS = {"questions": [make_question("Only one question here")]}
@@ -62,6 +63,11 @@ def test_switching_to_anthropic_is_a_setting(settings_override) -> None:
     assert factory.configured_model("review") == "anthropic/fake-model"
 
 
+def test_get_llm_accepts_a_model_name_for_the_fallback() -> None:
+    llm = factory.get_llm("notes", model="another-model")
+    assert llm.model == "another-model"
+
+
 def test_get_llm_needs_a_model_name_and_a_key(settings_override) -> None:
     settings_override(model_notes="")
     with pytest.raises(AIConfigurationError) as error:
@@ -86,6 +92,84 @@ def test_rate_limit_that_never_clears_becomes_a_quota_error(fake_llm, fast_backo
     with pytest.raises(AIQuotaError):
         call(fake_llm, [AIRateLimitError()])
     assert fake_llm.calls_for("QuestionSet") == 3
+
+
+def two_models(monkeypatch):
+    """The configured model and the MODEL_FALLBACK model, as two fakes."""
+    primary, fallback = FakeLLM("primary-model"), FakeLLM("fallback-model")
+    monkeypatch.setattr(
+        factory, "get_llm", lambda role, model=None: fallback if model else primary
+    )
+    return primary, fallback
+
+
+@pytest.mark.parametrize("error", [AIRateLimitError(), AITransientError()])
+def test_fallback_model_answers_when_the_primary_stays_busy(
+    error, monkeypatch, fast_backoff, settings_override
+) -> None:
+    primary, fallback = two_models(monkeypatch)
+    settings_override(model_fallback="fallback-model")
+    primary.answer("QuestionSet", error)
+    fallback.answer("QuestionSet", QUESTIONS)
+    used: dict[str, str] = {}
+    result = asyncio.run(
+        retry.call_structured("quiz", "system", "user", QuestionSet, used=used)
+    )
+    assert len(result.questions) == 5
+    assert primary.calls_for("QuestionSet") == 3  # the normal retries
+    assert fallback.calls_for("QuestionSet") == 1  # tried once more
+    assert used["model"] == "gemini/fallback-model"
+
+
+def test_fallback_model_is_tried_once_and_its_failure_is_reported(
+    monkeypatch, fast_backoff, settings_override
+) -> None:
+    primary, fallback = two_models(monkeypatch)
+    settings_override(model_fallback="fallback-model")
+    primary.answer("QuestionSet", AITransientError())
+    fallback.answer("QuestionSet", AITransientError())
+    with pytest.raises(AITransientError):
+        asyncio.run(retry.call_structured("quiz", "system", "user", QuestionSet))
+    assert fallback.calls_for("QuestionSet") == 1
+
+
+def test_other_errors_do_not_try_the_fallback_model(monkeypatch, settings_override) -> None:
+    primary, fallback = two_models(monkeypatch)
+    settings_override(model_fallback="fallback-model")
+    primary.answer("QuestionSet", AIProviderError("down"))
+    with pytest.raises(AIProviderError):
+        asyncio.run(retry.call_structured("quiz", "system", "user", QuestionSet))
+    assert primary.calls_for("QuestionSet") == 1
+    assert fallback.calls_for("QuestionSet") == 0
+
+
+def test_using_the_fallback_model_is_logged(
+    monkeypatch, fast_backoff, settings_override, caplog
+) -> None:
+    primary, fallback = two_models(monkeypatch)
+    settings_override(model_fallback="fallback-model")
+    primary.answer("QuestionSet", AIRateLimitError())
+    fallback.answer("QuestionSet", QUESTIONS)
+    with caplog.at_level(logging.WARNING, logger="app.ai"):
+        asyncio.run(retry.call_structured("quiz", "system", "user", QuestionSet))
+    lines = [record.getMessage() for record in caplog.records if record.name == "app.ai"]
+    assert len(lines) == 1
+    assert "primary-model" in lines[0] and "fallback-model" in lines[0]
+
+
+def test_stream_chat_falls_back_to_the_second_model(
+    monkeypatch, fast_backoff, settings_override
+) -> None:
+    primary, fallback = two_models(monkeypatch)
+    settings_override(model_fallback="fallback-model")
+    primary.start_errors = [AIRateLimitError()] * 3  # the start fails on every retry
+    fallback.chat_reply = "Hello from the fallback"
+
+    async def collect() -> list[str]:
+        return [piece async for piece in retry.stream_chat("chat", "system", "user")]
+
+    assert "".join(asyncio.run(collect())) == "Hello from the fallback"
+    assert len(primary.calls) == 3 and len(fallback.calls) == 1
 
 
 def test_provider_failure_is_not_retried(fake_llm) -> None:

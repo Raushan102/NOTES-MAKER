@@ -57,7 +57,30 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def init_db() -> None:
-    """Create every table that does not exist yet."""
+    """Create every table that does not exist yet and add columns an old file lacks."""
     import app.models  # noqa: F401  (import registers the models on Base)
 
     Base.metadata.create_all(bind=engine)
+    add_missing_columns(engine)
+
+
+# Columns added after the first release: (table, column, ALTER TABLE definition).
+# An existing SQLite file is updated in place, so nobody has to delete it.
+ADDED_COLUMNS: list[tuple[str, str, str]] = [
+    ("topics", "active", "active BOOLEAN NOT NULL DEFAULT 1"),
+    ("jobs", "reason", "reason VARCHAR(40)"),
+    ("jobs", "detail", "detail TEXT"),
+]
+
+
+def add_missing_columns(target: Engine) -> None:
+    """Add a column to an existing SQLite table when it is not there yet."""
+    if target.dialect.name != "sqlite":
+        return
+    with target.begin() as connection:
+        for table, column, definition in ADDED_COLUMNS:
+            rows = connection.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+            if not rows:  # the table does not exist yet
+                continue
+            if column not in {row[1] for row in rows}:
+                connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {definition}")
