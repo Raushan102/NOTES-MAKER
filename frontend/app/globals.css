@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cream: #F7F0E4;
+  --color-paper: #FFFBF3;
+  --color-ink: #241D18;
+  --color-ink-soft: #5F544A;
+  --color-mint: #CDEBD6;
+  --color-mint-soft: #E4F3E8;
+  --color-sky: #CFE2F6;
+  --color-peach: #FAD8C0;
+  --color-lilac: #E3D8F6;
+  --color-butter: #F8E8A8;
+  --color-rose: #F6CDD4;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+:root {
+  color-scheme: light;
+}
+
+/* Scales with the screen: about 17 px on a 1280 px laptop, 22 px on a projector. */
+html {
+  font-size: clamp(16px, 0.9vw + 6px, 22px);
+}
+
+body {
+  background-color: var(--color-cream);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  line-height: 1.6;
+}
+
+@layer base {
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 3px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .card {
+    background-color: var(--color-paper);
+    border: 2px solid var(--color-ink);
+    border-radius: 1rem;
+    box-shadow: 0 4px 0 0 var(--color-ink);
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border: 2px solid var(--color-ink);
+    border-radius: 9999px;
+    padding: 0.5rem 1.25rem;
+    font-weight: 700;
+    box-shadow: 0 3px 0 0 var(--color-ink);
+    transition: transform 120ms ease, box-shadow 120ms ease;
+    cursor: pointer;
+  }
+
+  .btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 0 0 var(--color-ink);
+  }
+
+  .btn:active:not(:disabled) {
+    transform: translateY(2px);
+    box-shadow: 0 1px 0 0 var(--color-ink);
+  }
+
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .btn-primary {
+    background-color: var(--color-butter);
+  }
+
+  .btn-ghost {
+    background-color: var(--color-paper);
+  }
+
+  .chip {
+    display: inline-block;
+    border: 2px solid var(--color-ink);
+    border-radius: 9999px;
+    padding: 0.125rem 0.625rem;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.5;
+  }
+
+  .field {
+    width: 100%;
+    border: 2px solid var(--color-ink);
+    border-radius: 0.75rem;
+    background-color: var(--color-paper);
+    padding: 0.5rem 0.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
