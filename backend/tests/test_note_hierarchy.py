@@ -413,3 +413,37 @@ def test_syllabus_instructions_are_size_limited():
 
     with pytest.raises(ValidationError):
         NoteSyllabusCreate(text="Unit 1", instructions={"style": "x" * 10_001})
+
+
+def test_archived_topic_cannot_be_saved_as_current_content(client, monkeypatch):
+    from app.routes import note_hierarchy
+
+    plans = [
+        NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Unit 1", topics=[NoteTopicPlan(title="Old topic")]),
+        ]),
+        NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Unit 1", topics=[NoteTopicPlan(title="Replacement topic")]),
+        ]),
+    ]
+    calls = {"count": 0}
+
+    async def changed_syllabus(*_args, **_kwargs):
+        result = plans[min(calls["count"], 1)]
+        calls["count"] += 1
+        return result
+
+    monkeypatch.setattr(note_hierarchy, "call_structured", changed_syllabus)
+    authenticate(USER_A)
+    note_id = create_note(client)
+    first = client.post(f"/api/notes/{note_id}/syllabus", json={"text": "Old syllabus"})
+    assert first.status_code == 201, first.text
+    old_topic_id = first.json()["units"][0]["topics"][0]["topic_id"]
+
+    second = client.post(f"/api/notes/{note_id}/syllabus", json={"text": "New syllabus"})
+    assert second.status_code == 201, second.text
+    rejected = client.put(
+        f"/api/notes/{note_id}/topics/{old_topic_id}/content",
+        json={"expected_version": 0, "content": {"body": "Should not be current"}},
+    )
+    assert rejected.status_code == 409
