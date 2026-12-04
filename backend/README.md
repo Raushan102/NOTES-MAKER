@@ -594,10 +594,12 @@ migration files in order in **Supabase Dashboard → SQL Editor**:
 1. `backend/migrations/001_user_notes_rls.sql`
 2. `backend/migrations/002_structured_user_notes.sql`
 3. `backend/migrations/003_note_relationship_integrity.sql`
+4. `backend/migrations/004_note_history_and_constraints.sql`
 
-These migrations create and secure the private-note tables. PostgreSQL startup
-does not create those tables automatically; it checks that migration level 3
-has been recorded and fails closed if the required schema is missing. For
+These migrations create and secure the private-note tables, associate each
+content revision with the syllabus version under which it was created, and
+harden hierarchy constraints. PostgreSQL startup does not create those tables
+automatically; it checks that migration level 4 has been recorded and fails closed if the required schema is missing. For
 PostgreSQL requests, the backend switches to the `authenticated` role and sets
 the verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
 
@@ -637,7 +639,7 @@ Start the API:
 uvicorn app.main:app --reload
 ```
 
-For Supabase PostgreSQL, run migrations 001, 002 and 003 in order in the SQL
+For Supabase PostgreSQL, run migrations 001, 002, 003 and 004 in order in the SQL
 Editor before starting this backend version. PostgreSQL startup creates only
 legacy demo tables; private-note tables are migration-managed and startup
 refuses to run if the migration marker is missing. Keep the API running while
