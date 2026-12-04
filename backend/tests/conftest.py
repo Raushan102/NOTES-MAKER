@@ -40,8 +40,14 @@ def _database_file() -> None:
     for suffix in ("", "-wal", "-shm"):
         Path(f"{TEST_DB}{suffix}").unlink(missing_ok=True)
     yield
+    from app.db import engine
+
+    engine.dispose()  # close open connections so Windows lets go of the file
     for suffix in ("", "-wal", "-shm"):
-        Path(f"{TEST_DB}{suffix}").unlink(missing_ok=True)
+        try:
+            Path(f"{TEST_DB}{suffix}").unlink(missing_ok=True)
+        except PermissionError:
+            pass  # a leftover temp file is harmless
 
 
 @pytest.fixture(autouse=True)
