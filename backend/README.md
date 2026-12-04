@@ -75,6 +75,7 @@ Run these from the `backend` folder.
 | `python -m app.seed.load_seed` | Loads the four topics and their seed content (status `fallback`). Content that was already approved by the AI is left alone. |
 | `python -m app.seed.load_seed --force` | Same, but also replaces approved content with the seed. |
 | `python -m app.generate_all` | Runs the content graph for all four topics. A topic is replaced only when every check passes; otherwise its seed content stays. |
+| `python -m app.generate_all --only binary-search` | Generates one topic only. Use it as a quick, cheap test of the AI. Repeat `--only` for more topics. |
 | `python -m app.generate_all --write-seed` | The same, and also writes the approved notes and questions into `app/seed/seed_content.json`. |
 | `python -m app.seed.build_seed` | Rebuilds the narration in `seed_content.json` from a fresh tracer run. |
 
@@ -197,6 +198,20 @@ inactive topics too.
 indexes), `dim` (faded indexes), `found`, `swapped`, `compared`, `sorted_from`.
 For trees: `nodes` (`id`, `value`, `left`, `right`), `current`, `visited`,
 `inserting`, `output`.
+
+### Notes as JSON
+
+```bash
+curl http://localhost:8000/api/topics/binary-search/note
+curl http://localhost:8000/api/topics/binary-search/question-bank
+curl http://localhost:8000/api/topics/binary-search/remedial/note
+```
+
+These return a note in the version 2 note JSON format (title, fonts, one shared
+stylesheet, topic list and a tree of nodes). Plain code builds it from the
+notes, animation and questions already stored, so the AI never writes HTML, CSS
+or SVG. The animation is an `animation` node with a `fallback`. See
+`docs/NOTE_JSON.md` for the format and the safety rules.
 
 ### Generate and jobs
 
