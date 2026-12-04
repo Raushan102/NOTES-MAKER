@@ -10,7 +10,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint,
-    Index, Integer, JSON, String, Text, UniqueConstraint, Uuid,
+    Index, Integer, JSON, String, Text, UniqueConstraint, Uuid, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -98,6 +98,20 @@ class NoteTopicPlacement(Base):
             name="uq_note_topic_placement_position",
         ),
         Index("ix_note_topic_placements_topic", "topic_id"),
+        Index(
+            "uq_note_topic_root_position",
+            "syllabus_version_id", "unit_id", "position",
+            unique=True,
+            sqlite_where=text("parent_placement_id IS NULL"),
+            postgresql_where=text("parent_placement_id IS NULL"),
+        ),
+        Index(
+            "uq_note_topic_child_position",
+            "syllabus_version_id", "unit_id", "parent_placement_id", "position",
+            unique=True,
+            sqlite_where=text("parent_placement_id IS NOT NULL"),
+            postgresql_where=text("parent_placement_id IS NOT NULL"),
+        ),
         UniqueConstraint("id", "note_id", "syllabus_version_id", "unit_id", name="uq_note_topic_placements_identity"),
         ForeignKeyConstraint(
             ["note_id", "syllabus_version_id"],
