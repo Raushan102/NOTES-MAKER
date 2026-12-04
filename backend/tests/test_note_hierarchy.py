@@ -377,3 +377,29 @@ def test_unchanged_child_keeps_identity_when_parent_title_changes(client, monkey
     assert second.status_code == 201, second.text
     second_child_id = second.json()["units"][0]["topics"][0]["subtopics"][0]["topic_id"]
     assert second_child_id == first_child_id
+
+
+def test_saved_instructions_are_included_in_syllabus_parse_context(client, monkeypatch):
+    from app.routes import note_hierarchy
+
+    captured = {}
+
+    async def capture_prompt(*args, **_kwargs):
+        captured["user_message"] = args[2]
+        return NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Unit 1", topics=[NoteTopicPlan(title="Basics")]),
+        ])
+
+    monkeypatch.setattr(note_hierarchy, "call_structured", capture_prompt)
+    authenticate(USER_A)
+    note_id = create_note(client)
+    response = client.post(
+        f"/api/notes/{note_id}/syllabus",
+        json={
+            "text": "Unit 1: Basics",
+            "instructions": {"language": "Hindi", "explanation_style": "simple"},
+        },
+    )
+    assert response.status_code == 201, response.text
+    assert '"language": "Hindi"' in captured["user_message"]
+    assert '"explanation_style": "simple"' in captured["user_message"]
