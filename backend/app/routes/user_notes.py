@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-
-from app.auth import get_current_user
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from app.auth import get_current_user
 
 from app.db import get_user_db
 from app.models import UserNote
