@@ -5,8 +5,8 @@ CREATE TABLE IF NOT EXISTS public.user_notes (
     owner_id UUID NOT NULL,
     title VARCHAR(200) NOT NULL,
     note_data JSONB NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
 );
 
 DO $$
