@@ -26,7 +26,10 @@ def create_note(
         metadata["subject"] = payload.subject
     if payload.description is not None:
         metadata["description"] = payload.description
-    metadata["language"] = payload.language
+    if payload.language is not None:
+        metadata["language"] = payload.language
+    else:
+        metadata.setdefault("language", "en")
     note_data["metadata"] = metadata
     note_data["instructions"] = dict(payload.instructions or note_data.get("instructions") or {})
     note_data.setdefault("schema_version", 1)

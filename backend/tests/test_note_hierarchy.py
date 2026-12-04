@@ -130,3 +130,14 @@ def test_reading_progress_is_private_and_evented(client, parsed_plan):
 
 def test_notes_and_syllabus_routes_require_authentication(client):
     assert client.get("/api/notes").status_code == 401
+
+
+
+def test_stable_topic_keys_support_non_latin_titles():
+    from app.routes.note_hierarchy import _stable_key
+
+    hindi = _stable_key("रास्टर ग्राफिक्स")
+    english = _stable_key("Raster Graphics")
+    assert hindi != english
+    assert hindi != "topic"
+    assert _stable_key("  Raster Graphics  ") == english

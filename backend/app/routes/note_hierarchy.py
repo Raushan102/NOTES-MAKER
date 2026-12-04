@@ -1,8 +1,9 @@
 """Owned note hierarchy, syllabus versions, topic revisions and reading progress."""
 from __future__ import annotations
 
+import hashlib
 import re
-from datetime import datetime
+import unicodedata
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -33,12 +34,15 @@ from app.schemas.note_hierarchy import (
 
 router = APIRouter(prefix="/notes", tags=["note hierarchy"])
 
-NOTE_SYLLABUS_SYSTEM = prompts.SYSTEM_SYLLABUS + """
+NOTE_SYLLABUS_SYSTEM = prompts.SYSTEM_SYLLABUS.replace(
+    'Output format: one JSON object with "units": a list of objects, each with "title" and "topics"; each topic has "title" and "prerequisites" (the titles of other topics from the same syllabus that should be studied first, or an empty list).',
+    'Output format: one JSON object with "units": a list of objects, each with "title" and "topics". Each topic has "title" and "subtopics"; every subtopic has the same recursive shape, with an empty "subtopics" list when it has no children.',
+) + """
 
-Return a hierarchical plan. Each unit has a "topics" array. Every topic has
-"title" and "subtopics". A subtopic has the same shape recursively, including
-an empty "subtopics" array when it has no children. Keep the syllabus order.
-Do not invent units or topics that are not supported by the supplied syllabus.
+Keep the syllabus order at every level. Do not invent units, topics or subtopics
+that are not supported by the supplied syllabus. Include a topic's subtopics
+only when the syllabus provides enough detail to identify them. Do not return
+prerequisites, explanations or generated study notes in this planning response.
 """
 
 
@@ -52,8 +56,15 @@ def _owned_note(db: Session, note_id: int, owner_id: str) -> UserNote:
 
 
 def _stable_key(title: str) -> str:
-    key = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
-    return key[:180] or "topic"
+    """Build a stable, Unicode-safe key so Hindi and other scripts do not collide."""
+    normalized = unicodedata.normalize("NFKC", title).casefold()
+    key = re.sub(r"[^\\w]+", "-", normalized, flags=re.UNICODE).strip("-_")
+    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
+    if not key:
+        key = f"topic-{digest}"
+    if len(key) > 160:
+        key = f"{key[:160].rstrip('-')}-{digest}"
+    return key
 
 
 def _create_placements(
