@@ -1,0 +1,69 @@
+"""Structured failure classification and diagnostic reports."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from enum import StrEnum
+from typing import Any
+
+
+class FailureKind(StrEnum):
+    RATE_LIMIT = "rate_limit"
+    TIMEOUT = "timeout"
+    PROVIDER_UNAVAILABLE = "provider_unavailable"
+    INVALID_CREDENTIALS = "invalid_credentials"
+    INVALID_OUTPUT = "invalid_output"
+    CONTEXT_LIMIT = "context_limit"
+    TOOL_FAILURE = "tool_failure"
+    PERMISSION_DENIED = "permission_denied"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class FailureAttempt:
+    component: str
+    kind: FailureKind
+    message: str
+    recovery_action: str | None = None
+    recoverable: bool = True
+
+
+@dataclass
+class FailureReport:
+    task_id: str
+    summary: str
+    attempts: list[FailureAttempt] = field(default_factory=list)
+    preserved_artifacts: list[str] = field(default_factory=list)
+    next_steps: list[str] = field(default_factory=list)
+
+    @property
+    def recoverable(self) -> bool:
+        return any(attempt.recoverable for attempt in self.attempts)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "task_id": self.task_id,
+            "summary": self.summary,
+            "recoverable": self.recoverable,
+            "attempts": [
+                {**asdict(item), "kind": item.kind.value} for item in self.attempts
+            ],
+            "preserved_artifacts": self.preserved_artifacts,
+            "next_steps": self.next_steps,
+        }
+
+
+def classify_failure(error: BaseException) -> FailureKind:
+    text = str(error).lower()
+    if any(token in text for token in ("401", "403", "invalid api key", "unauthorized", "invalid credentials")):
+        return FailureKind.INVALID_CREDENTIALS
+    if any(token in text for token in ("429", "rate limit", "quota exceeded")):
+        return FailureKind.RATE_LIMIT
+    if isinstance(error, TimeoutError) or "timeout" in text or "timed out" in text:
+        return FailureKind.TIMEOUT
+    if any(token in text for token in ("context length", "context window", "maximum tokens")):
+        return FailureKind.CONTEXT_LIMIT
+    if isinstance(error, PermissionError):
+        return FailureKind.PERMISSION_DENIED
+    if any(token in text for token in ("unavailable", "connection refused", "503")):
+        return FailureKind.PROVIDER_UNAVAILABLE
+    return FailureKind.UNKNOWN
