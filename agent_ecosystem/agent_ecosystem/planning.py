@@ -36,6 +36,8 @@ class ExecutionPlan:
                     input=item.input,
                     parent_task_id=parent.task_id,
                     required_capabilities=item.required_capabilities,
+                    allowed_tools=parent.allowed_tools,
+                    retry_safe=parent.retry_safe,
                 ),
             )
             for item in self.subtasks
