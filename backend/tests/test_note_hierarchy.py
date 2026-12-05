@@ -158,6 +158,71 @@ def test_two_subject_notes_for_same_user_keep_independent_hierarchies(client, mo
     assert english_tree["units"][0]["unit_id"] != hindi_tree["units"][0]["unit_id"]
 
 
+def test_private_guided_lesson_includes_only_registered_algorithm_traces(client, monkeypatch):
+    from app.routes import note_hierarchy
+
+    async def binary_search_plan(*_args, **_kwargs):
+        return NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Searching", topics=[
+                NoteTopicPlan(title="Binary Search"),
+                NoteTopicPlan(title="Conceptual Search Methods"),
+            ])
+        ])
+
+    monkeypatch.setattr(note_hierarchy, "call_structured", binary_search_plan)
+    authenticate(USER_A)
+    note = client.post("/api/notes", json={
+        "title": "Algorithms",
+        "subject": "Computer Science",
+        "language": "en",
+    })
+    assert note.status_code == 201, note.text
+    note_id = note.json()["id"]
+    syllabus = client.post(
+        f"/api/notes/{note_id}/syllabus",
+        json={"text": "Searching: Binary Search and Conceptual Search Methods"},
+    )
+    assert syllabus.status_code == 201, syllabus.text
+    binary_id = syllabus.json()["units"][0]["topics"][0]["topic_id"]
+    concept_id = syllabus.json()["units"][0]["topics"][1]["topic_id"]
+
+    for topic_id in (binary_id, concept_id):
+        saved = client.put(
+            f"/api/notes/{note_id}/topics/{topic_id}/content",
+            json={
+                "expected_version": 0,
+                "content": {
+                    "notes": {
+                        "title": "Search methods",
+                        "sections": [{
+                            "heading": "Overview",
+                            "body": "This section explains how the search method works.",
+                            "example": "Consider a sorted list of values.",
+                        }],
+                        "key_points": ["Search strategies depend on the data."],
+                    }
+                },
+            },
+        )
+        assert saved.status_code == 200, saved.text
+
+    binary_lesson = client.get(
+        f"/api/notes/{note_id}/topics/{binary_id}/lesson"
+    )
+    assert binary_lesson.status_code == 200, binary_lesson.text
+    trace = binary_lesson.json()["lesson"]["trace"]
+    assert trace["title"] == "Binary Search"
+    assert trace["code"]
+    assert trace["steps"]
+    assert all(step["view"]["type"] == "array" for step in trace["steps"])
+
+    concept_lesson = client.get(
+        f"/api/notes/{note_id}/topics/{concept_id}/lesson"
+    )
+    assert concept_lesson.status_code == 200, concept_lesson.text
+    assert concept_lesson.json()["lesson"]["trace"] is None
+
+
 def test_duplicate_topic_titles_in_different_units_remain_separate(client, monkeypatch):
     from app.routes import note_hierarchy
 
