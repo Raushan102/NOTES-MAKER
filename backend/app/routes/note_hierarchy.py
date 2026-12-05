@@ -473,6 +473,17 @@ async def create_note_syllabus(
         raise
 
     try:
+        # Serialize hierarchy reconciliation with per-topic edits. The AI call
+        # above runs without a database lock; only the short persistence phase
+        # locks the owning note.
+        locked_note = db.scalar(
+            select(UserNote)
+            .where(UserNote.id == note_id, UserNote.owner_id == user["id"])
+            .with_for_update()
+        )
+        if locked_note is None:
+            raise HTTPException(status_code=404, detail="Note not found.")
+        note = locked_note
         existing_rows = db.scalars(select(NoteTopic).where(NoteTopic.note_id == note_id)).all()
         existing = {row.stable_key: row for row in existing_rows}
         existing_by_title: dict[str, list[NoteTopic]] = {}
@@ -678,7 +689,13 @@ def get_note_topic_guided_lesson(
     computer-science tracer for a non-algorithm subject and never exposes
     private quiz answer keys.
     """
-    note = _owned_note(db, note_id, user["id"])
+    note = db.scalar(
+        select(UserNote)
+        .where(UserNote.id == note_id, UserNote.owner_id == user["id"])
+        .with_for_update()
+    )
+    if note is None:
+        raise HTTPException(status_code=404, detail="Note not found.")
     topic = db.scalar(
         select(NoteTopic).where(
             NoteTopic.id == topic_id,
