@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import timedelta
@@ -391,3 +392,30 @@ def recover_interrupted_note_generation_jobs() -> int:
         if recovered:
             db.commit()
     return recovered
+
+
+
+_GENERATION_TASKS: set[asyncio.Task[None]] = set()
+
+
+def schedule_note_generation_job(job_id: int, owner_id: str) -> asyncio.Task[None]:
+    """Schedule a persisted job and keep a strong reference until it finishes."""
+    task = asyncio.create_task(run_note_generation_job(job_id, owner_id))
+    _GENERATION_TASKS.add(task)
+    task.add_done_callback(_GENERATION_TASKS.discard)
+    return task
+
+
+def resume_queued_note_generation_jobs() -> int:
+    """Resume queued jobs after restart; row locking prevents duplicate workers."""
+    with SessionLocal() as db:
+        queued = db.execute(
+            select(NoteGenerationJob.id, NoteGenerationJob.owner_id).where(
+                NoteGenerationJob.status == "queued"
+            )
+        ).all()
+    count = 0
+    for job_id, owner_id in queued:
+        schedule_note_generation_job(job_id, owner_id)
+        count += 1
+    return count
