@@ -56,7 +56,7 @@ jobs:
           CREATE SCHEMA auth;
           CREATE TABLE auth.users (id UUID PRIMARY KEY);
           CREATE FUNCTION auth.uid() RETURNS UUID
-          LANGUAGE sql STABLE AS 'SELECT NULL::UUID';
+          LANGUAGE sql STABLE AS $ SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::UUID $;
           SQL
       - name: Validate PostgreSQL migrations and quiz-key backfill
         env:
@@ -112,6 +112,7 @@ jobs:
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/009_private_note_quiz_answer_keys.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/010_note_practice_tests.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/011_note_remedial_quiz_attempts.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/012_force_private_note_rls.sql
           # Additive migrations are intentionally safe to repeat.
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/004_note_history_and_constraints.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/005_note_generation_jobs.sql
@@ -121,6 +122,7 @@ jobs:
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/009_private_note_quiz_answer_keys.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/010_note_practice_tests.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/011_note_remedial_quiz_attempts.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/012_force_private_note_rls.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
           DECLARE
