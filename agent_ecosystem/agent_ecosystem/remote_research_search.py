@@ -203,6 +203,7 @@ class RemoteResearchSearchClient:
             url,
             headers={"X-Research-Gateway-Token": self.service_token},
             json=payload,
+            follow_redirects=False,
         ) as response:
             response.raise_for_status()
             async for chunk in response.aiter_bytes():
