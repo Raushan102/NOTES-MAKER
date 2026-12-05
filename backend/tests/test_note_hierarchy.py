@@ -96,6 +96,68 @@ def test_syllabus_builds_nested_pending_tree_and_reuses_unchanged_topics(client,
     assert "Unit 1: Introduction" in old_source.json()["raw_text"]
 
 
+def test_two_subject_notes_for_same_user_keep_independent_hierarchies(client, monkeypatch):
+    from app.routes import note_hierarchy
+
+    plans = [
+        NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="English Unit", topics=[
+                NoteTopicPlan(title="Grammar"),
+                NoteTopicPlan(title="Comprehension"),
+            ])
+        ]),
+        NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Hindi Unit", topics=[
+                NoteTopicPlan(title="व्याकरण"),
+                NoteTopicPlan(title="गद्य"),
+            ])
+        ]),
+    ]
+    calls = []
+
+    async def parse_for_note(*_args, **_kwargs):
+        result = plans[len(calls)]
+        calls.append(result)
+        return result
+
+    monkeypatch.setattr(note_hierarchy, "call_structured", parse_for_note)
+    authenticate(USER_A)
+    english = client.post("/api/notes", json={
+        "title": "English",
+        "subject": "English",
+        "language": "en",
+    })
+    hindi = client.post("/api/notes", json={
+        "title": "Hindi",
+        "subject": "Hindi",
+        "language": "hi",
+    })
+    assert english.status_code == 201
+    assert hindi.status_code == 201
+    english_id, hindi_id = english.json()["id"], hindi.json()["id"]
+
+    english_syllabus = client.post(
+        f"/api/notes/{english_id}/syllabus",
+        json={"text": "Unit 1: English Grammar and Comprehension"},
+    )
+    hindi_syllabus = client.post(
+        f"/api/notes/{hindi_id}/syllabus",
+        json={"text": "इकाई 1: हिंदी व्याकरण और गद्य"},
+    )
+    assert english_syllabus.status_code == 201, english_syllabus.text
+    assert hindi_syllabus.status_code == 201, hindi_syllabus.text
+
+    english_tree = client.get(f"/api/notes/{english_id}/structure").json()
+    hindi_tree = client.get(f"/api/notes/{hindi_id}/structure").json()
+    assert [topic["title"] for topic in english_tree["units"][0]["topics"]] == [
+        "Grammar", "Comprehension"
+    ]
+    assert [topic["title"] for topic in hindi_tree["units"][0]["topics"]] == [
+        "व्याकरण", "गद्य"
+    ]
+    assert english_tree["units"][0]["unit_id"] != hindi_tree["units"][0]["unit_id"]
+
+
 def test_duplicate_topic_titles_in_different_units_remain_separate(client, monkeypatch):
     from app.routes import note_hierarchy
 
