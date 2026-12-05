@@ -116,9 +116,7 @@ class MultiSearchProvider:
                     continue
                 seen.add(key)
                 merged.append(result)
-                if len(merged) >= request.max_results:
-                    return SearchFanoutResult(tuple(merged), tuple(failures))
-        return SearchFanoutResult(tuple(merged), tuple(failures))
+        return SearchFanoutResult(tuple(merged[: request.max_results]), tuple(failures))
 
     async def search(self, request: SearchRequest) -> tuple[SearchResult, ...]:
         """SearchProvider-compatible convenience method; failures are isolated."""
