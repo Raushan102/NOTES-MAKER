@@ -95,6 +95,8 @@ def test_quiz_attempt_is_server_graded_private_and_idempotent(quiz_client, monke
     assert result["total_questions"] == 3
     assert result["percentage"] == pytest.approx(33.33)
     assert result["content_version"] == 1
+    assert result["performance"]["answers"] == 2
+    assert result["performance"]["is_weak"] is False
     assert result["results"][0]["is_correct"] is True
     assert result["results"][0]["explanation"] == "Explanation 0"
     assert result["results"][1]["is_correct"] is False
