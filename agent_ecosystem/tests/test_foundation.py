@@ -8,6 +8,7 @@ from agent_ecosystem.models import (
     ModelConfigurationError, ModelRegistry, ModelRequest, ModelRouter, ModelRoutingError
 )
 from agent_ecosystem.orchestrator import MasterOrchestrator, WorkerAssignment
+from agent_ecosystem.recovery import FailureReport
 from agent_ecosystem.policy import PolicyDenied, ToolDefinition, ToolRegistry
 from agent_ecosystem.recovery import FailureKind, classify_failure
 from agent_ecosystem.tasks import Task, TaskStatus
@@ -136,3 +137,82 @@ async def test_router_cools_down_unhealthy_provider_and_uses_backup():
     assert second.provider == "backup"
     assert len(primary.calls) == 1
     assert len(backup.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_retry_safe_task_is_reassigned_to_compatible_worker():
+    agents = AgentRegistry()
+    calls = []
+
+    async def unavailable(task):
+        calls.append("primary")
+        raise TimeoutError("worker timed out")
+
+    async def replacement(task):
+        calls.append("replacement")
+        return {"worker": "replacement"}
+
+    agents.register(AgentRole("primary", "primary worker", frozenset({"text"}), frozenset(), unavailable))
+    agents.register(AgentRole("replacement", "backup worker", frozenset({"text"}), frozenset(), replacement))
+    task = Task(goal="safe read-only work", input={}, retry_safe=True)
+
+    result = await MasterOrchestrator(agents, max_retries=1).execute(
+        [WorkerAssignment("primary", task)]
+    )
+
+    assert result == [{"worker": "replacement"}]
+    assert calls == ["primary", "replacement"]
+    assert task.status == TaskStatus.COMPLETED
+    assert task.errors[0]["kind"] == FailureKind.TIMEOUT.value
+
+
+@pytest.mark.asyncio
+async def test_non_retry_safe_task_is_not_reexecuted_after_timeout():
+    agents = AgentRegistry()
+    calls = []
+
+    async def side_effecting(task):
+        calls.append("called")
+        raise TimeoutError("worker timed out")
+
+    agents.register(AgentRole("worker", "worker", frozenset({"text"}), frozenset(), side_effecting))
+    agents.register(AgentRole("backup", "backup", frozenset({"text"}), frozenset(), side_effecting))
+    task = Task(goal="possibly side-effecting work", input={}, retry_safe=False)
+
+    report = await MasterOrchestrator(agents, max_retries=3).execute(
+        [WorkerAssignment("worker", task)]
+    )
+
+    assert isinstance(report, FailureReport)
+    assert calls == ["called"]
+    assert task.status == TaskStatus.FAILED
+
+
+@pytest.mark.asyncio
+async def test_worker_reassignment_never_uses_role_without_required_tool_grant():
+    agents = AgentRegistry()
+    calls = []
+
+    async def primary(task):
+        calls.append("primary")
+        raise TimeoutError("worker timed out")
+
+    async def ungranted(task):
+        calls.append("ungranted")
+        return "should not run"
+
+    agents.register(AgentRole("primary", "primary", frozenset({"text"}), frozenset({"research.read"}), primary))
+    agents.register(AgentRole("ungranted", "no tool grant", frozenset({"text"}), frozenset(), ungranted))
+    task = Task(
+        goal="read sources",
+        input={},
+        allowed_tools=frozenset({"research.read"}),
+        retry_safe=True,
+    )
+
+    report = await MasterOrchestrator(agents, max_retries=1).execute(
+        [WorkerAssignment("primary", task)]
+    )
+
+    assert isinstance(report, FailureReport)
+    assert calls == ["primary"]
