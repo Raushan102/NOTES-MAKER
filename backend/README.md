@@ -844,8 +844,16 @@ Migration 008 creates the private chat-message table with same-note foreign keys
 
 ### DOST MCP server
 
-The backend exposes the official Model Context Protocol Streamable HTTP transport
-at `/mcp/` (for example, `http://localhost:8000/mcp/`). MCP clients must send
+DOST runs as a dedicated official Model Context Protocol Streamable HTTP
+server on port `8001` (default endpoint `http://127.0.0.1:8001/mcp`). Start the
+normal API in one terminal, then start the MCP server from the `backend` folder
+in a second terminal:
+
+```powershell
+python -m app.mcp_server
+```
+
+MCP clients must send
 the same Supabase access token used by the REST API:
 
 ```http
