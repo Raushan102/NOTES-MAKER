@@ -106,7 +106,7 @@ def init_db() -> None:
             names = ", ".join(missing_tables)
             raise RuntimeError(
                 "The Supabase database is missing migration-managed tables: "
-                f"{names}. Apply migrations 001, 002, 003 and 004 before starting "
+                f"{names}. Apply migrations 001, 002, 003, 004 and 005 before starting "
                 "this backend version."
             )
         with engine.connect() as connection:
@@ -116,7 +116,7 @@ def init_db() -> None:
         if migration_version < 5:
             raise RuntimeError(
                 "The Supabase structured-notes schema is outdated. "
-                "Apply migrations 001, 002, 003 and 004 before starting this backend version."
+                "Apply migrations 001, 002, 003, 004 and 005 before starting this backend version."
             )
 
     add_missing_columns(engine)
