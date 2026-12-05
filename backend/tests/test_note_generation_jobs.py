@@ -133,7 +133,9 @@ def test_private_note_topic_generation_saves_one_version_and_events(client, monk
 
     with SessionLocal() as db:
         assert db.query(NoteGenerationJob).filter_by(id=job_id).count() == 1
-        events = db.query(NoteGenerationEvent).filter_by(job_id=job_id).all()
+        events = db.query(NoteGenerationEvent).filter_by(job_id=job_id).order_by(
+            NoteGenerationEvent.id
+        ).all()
         revisions = db.query(NoteTopicContentVersion).filter_by(topic_id=topic_id).all()
     assert [event.event_type for event in events][0] == "queued"
     assert events[-1].event_type == "completed"
@@ -177,3 +179,42 @@ def test_generation_does_not_replace_existing_content_without_force(client, monk
     assert second.status_code == 200
     assert second.json()["id"] == 0
     assert second.json()["content"]["notes"]["title"] == "ERP Basics"
+
+
+
+def test_force_generation_creates_a_new_revision_without_erasing_old_ones(client, monkeypatch):
+    install_generation_fake(monkeypatch)
+    from app.routes import note_generation
+    from app.services.note_generation_jobs import run_note_generation_job as run_worker
+
+    async def do_not_dispatch(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(note_generation, "run_note_generation_job", do_not_dispatch)
+    note_id, topic_id = create_note_with_syllabus(client, monkeypatch)
+
+    first = client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/generate",
+        json={},
+    )
+    assert first.status_code == 202
+    asyncio.run(run_worker(first.json()["id"], USER_A))
+
+    second = client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/generate",
+        json={"force": True},
+    )
+    assert second.status_code == 202
+    asyncio.run(run_worker(second.json()["id"], USER_A))
+
+    from app.db import SessionLocal
+    from app.note_models import NoteTopicContentVersion
+
+    with SessionLocal() as db:
+        revisions = db.query(NoteTopicContentVersion).filter_by(
+            note_id=note_id, topic_id=topic_id
+        ).order_by(NoteTopicContentVersion.version).all()
+
+    assert [revision.version for revision in revisions] == [1, 2]
+    assert revisions[0].content["notes"]["title"] == "ERP Basics"
+    assert revisions[1].content["notes"]["title"] == "ERP Basics"
