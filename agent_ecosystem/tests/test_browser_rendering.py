@@ -142,7 +142,7 @@ class FakeLocator:
             return FakeLocator(
                 kind="form", page=self.page, method=self.method, action=self.action
             )
-        if selector == "input":
+        if selector == 'input:not([type="submit"])':
             return FakeLocator(kind="form-inputs", page=self.page)
         if selector == "select, textarea":
             return FakeLocator(kind="password", page=self.page)
