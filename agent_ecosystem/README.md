@@ -233,3 +233,8 @@ runtime = build_default_agent_runtime(
 ```
 
 The example TOML now includes a separate `master` logical model role. The vendor/model IDs remain in trusted configuration; changing them does not require editing agent code.
+
+
+### Independent output verification
+
+The default runtime also registers a separate `verifier` role. After master synthesis, it checks the proposed structured result against the original task, worker evidence, and output contract. If rejected, the master receives the verifier's issue list and may revise within the configured `max_verification_rounds` budget. If the verifier still rejects the result, the root task fails with diagnostics rather than silently accepting weak output. The verifier and master use independently configurable logical model roles; the platform enforces the revision budget.
