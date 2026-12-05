@@ -143,6 +143,7 @@ def test_multi_topic_practice_test_hides_keys_then_grades_and_updates_topics(
     )
     assert repeated_submit.status_code == 200
     assert repeated_submit.json()["results"] == result["results"]
+    assert repeated_submit.json()["performance"] == result["performance"]
 
     authenticate(USER_B)
     assert client.get(
