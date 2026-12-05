@@ -58,7 +58,19 @@ python -m agent_ecosystem.model_provider_smoke --config config/models.toml --rol
 
 This sends one short prompt, uses the model selected by the configured role and router, caps output tokens, and prints the selected provider/model plus a short response preview. It requires explicit confirmation because the call may incur charges. It does not modify model configuration or application code.
 
-## 4. Local NOTES-MAKER backend and private agent service
+## 4. Read-only NOTES-MAKER API preflight
+
+Before starting the agent service, verify that the authenticated API can read a disposable test note and one of its topics. This command performs only GET requests; it never writes or changes note content.
+
+```powershell
+$env:NOTES_MAKER_API_BASE_URL = "http://127.0.0.1:8000"
+$env:NOTES_MAKER_USER_TOKEN = "<short-lived-user-access-token>"
+python -m agent_ecosystem.notes_maker_api_smoke --note-id 1 --topic-id 2
+```
+
+Replace the IDs with a note and topic owned by the test account. A passing result reports the topic's current content version. The token is read from the process environment and is not printed or persisted. Unset it after the preflight.
+
+## 5. Local NOTES-MAKER backend and private agent service
 
 Start the NOTES-MAKER backend with its normal local development configuration and confirm its health and authenticated API endpoints work first. Do not enable the agent feature flag yet.
 
@@ -92,7 +104,7 @@ Before enabling the feature flag, verify all of the following:
 
 Only after these checks should `AGENT_ECOSYSTEM_ENABLED=true` be enabled for a local test user.
 
-## 5. Research gateway and evidence tests
+## 6. Research gateway and evidence tests
 
 The research gateway is a separate private service. Configure `deploy/browser-gateway.env.example`, including an absolute persistent evidence database path and a private persistent volume.
 
@@ -109,7 +121,7 @@ python -m agent_ecosystem.live_provider_smoke --enable-live-network --confirm-ap
 
 This command performs real outbound requests. Run it only after reviewing the current API terms and robots policy for each selected provider. It is not part of ordinary CI.
 
-## 6. Browser worker isolation test
+## 7. Browser worker isolation test
 
 Do not enable `research.browser_render` until the browser worker and research gateway are deployed separately.
 
@@ -123,7 +135,7 @@ Required network behavior:
 
 Verify the negative direct-network test from inside the actual deployed worker container. A successful image build or Playwright request-interception test is not proof of OS-level egress isolation.
 
-## 7. End-to-end generation acceptance test
+## 8. End-to-end generation acceptance test
 
 Use a disposable test note/topic owned by a test account. Start with a short topic and a low-cost real model. Record the starting content version.
 
@@ -145,7 +157,7 @@ The end-to-end test is accepted only when all of these are observed:
 
 Run this test first in local development, then in a staging deployment with production-like network and secret handling. Do not use a real user's study notes as the first write test.
 
-## 8. Release gate
+## 9. Release gate
 
 The ecosystem is ready for broader testing when:
 
