@@ -164,6 +164,7 @@ async def test_retry_safe_task_is_reassigned_to_compatible_worker():
     assert calls == ["primary", "replacement"]
     assert task.status == TaskStatus.COMPLETED
     assert task.errors[0]["kind"] == FailureKind.TIMEOUT.value
+    assert len(task.errors) == 1
 
 
 @pytest.mark.asyncio
@@ -186,6 +187,7 @@ async def test_non_retry_safe_task_is_not_reexecuted_after_timeout():
     assert isinstance(report, FailureReport)
     assert calls == ["called"]
     assert task.status == TaskStatus.FAILED
+    assert len(report.attempts) == 1
 
 
 @pytest.mark.asyncio
