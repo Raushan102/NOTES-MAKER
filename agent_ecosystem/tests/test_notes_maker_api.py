@@ -92,3 +92,18 @@ def test_api_config_requires_https_except_loopback_and_valid_ids():
         NotesMakerAPIConfig("/api")
     with pytest.raises(ValueError, match="positive integer"):
         NotesMakerAPIClient._validate_id(True, "note_id")
+
+
+@pytest.mark.asyncio
+async def test_api_client_enforces_application_content_size_and_strict_version():
+    client = NotesMakerAPIClient(NotesMakerAPIConfig("https://notes.example.test"))
+    with pytest.raises(ValueError, match="100,000 characters"):
+        await client.save_topic_content(
+            1, 2, expected_version=0, content={"body": "x" * 100_001},
+            access_token="token",
+        )
+    with pytest.raises(ValueError, match="non-negative integer"):
+        await client.save_topic_content(
+            1, 2, expected_version=True, content={},
+            access_token="token",
+        )
