@@ -56,6 +56,17 @@ def test_browser_worker_rejects_extra_request_fields():
         assert response.status_code == 422
 
 
+def test_browser_worker_rejects_oversized_request_body():
+    app = create_browser_worker_app(settings(), renderer_override=FakeRenderer())
+    with TestClient(app) as client:
+        response = client.post(
+            "/internal/render",
+            content=b"x" * (8 * 1024 + 1),
+            headers={"X-Browser-Worker-Token": "w" * 40},
+        )
+    assert response.status_code == 413
+
+
 def test_browser_worker_requires_tls_for_remote_gateway_and_strong_tokens():
     with pytest.raises(ValueError, match="HTTPS"):
         settings(gateway_url="http://gateway.private")
