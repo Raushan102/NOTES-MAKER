@@ -37,3 +37,8 @@ The application adapter receives:
 ## Implemented API adapter
 
 `NotesMakerAPIClient` uses the user's bearer token on each request and calls only authenticated REST endpoints. The adapter can read the note, note structure, topic, and submit a topic content revision with `expected_version`. It never accesses SQLAlchemy, Supabase tables, or the database directly. A version conflict is surfaced to the caller rather than overwritten. The application-side generation service remains unchanged until a separate integration change wires the ecosystem into its job lifecycle.
+
+
+## Generation bridge status
+
+The repository now includes `NotesMakerGenerationBridge`, which reads note/structure/topic context through the API, invokes an injected trusted task runner, and writes the generated content with the topic's previously observed `expected_version`. It never puts the user's bearer token in task input. This bridge is covered by fake-API tests. The FastAPI application's existing background generation worker has not yet been switched to this bridge; that requires a separately tested application-side feature-flagged integration.
