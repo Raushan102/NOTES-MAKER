@@ -62,7 +62,7 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: |
-          for migration in migrations/001_user_notes_rls.sql migrations/002_structured_user_notes.sql migrations/003_note_relationship_integrity.sql migrations/004_note_history_and_constraints.sql migrations/005_note_generation_jobs.sql migrations/006_note_quiz_attempts.sql migrations/007_note_topic_performance_and_remedial.sql; do
+          for migration in migrations/001_user_notes_rls.sql migrations/002_structured_user_notes.sql migrations/003_note_relationship_integrity.sql migrations/004_note_history_and_constraints.sql migrations/005_note_generation_jobs.sql migrations/006_note_quiz_attempts.sql migrations/007_note_topic_performance_and_remedial.sql migrations/008_note_scoped_dost_chat.sql; do
             psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$migration"
           done
           # The additive hardening, job, quiz and performance migrations are intentionally re-runnable.
@@ -70,3 +70,5 @@ jobs:
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/005_note_generation_jobs.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/006_note_quiz_attempts.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/007_note_topic_performance_and_remedial.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/008_note_scoped_dost_chat.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/008_note_scoped_dost_chat.sql
