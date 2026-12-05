@@ -599,12 +599,13 @@ migration files in order in **Supabase Dashboard → SQL Editor**:
 5. `backend/migrations/005_note_generation_jobs.sql`
 6. `backend/migrations/006_note_quiz_attempts.sql`
 7. `backend/migrations/007_note_topic_performance_and_remedial.sql`
+8. `backend/migrations/008_note_scoped_dost_chat.sql`
 
 These migrations create and secure the private-note tables, associate each
 content revision with the syllabus version under which it was created, harden
-hierarchy constraints, owner-scoped generation jobs and progress events, server-graded quiz attempts, revision-specific performance, and remedial content.
+hierarchy constraints, owner-scoped generation jobs and progress events, server-graded quiz attempts, revision-specific performance, remedial content, and private note chat.
 PostgreSQL startup does not create those tables automatically; it checks that
-migration level 7 has been recorded and fails closed if the required schema is missing. For
+migration level 8 has been recorded and fails closed if the required schema is missing. For
 PostgreSQL requests, the backend switches to the `authenticated` role and sets
 the verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
 
@@ -644,7 +645,7 @@ Start the API:
 uvicorn app.main:app --reload
 ```
 
-For Supabase PostgreSQL, run migrations 001, 002, 003, 004, 005, 006 and 007 in order in the SQL
+For Supabase PostgreSQL, run migrations 001 through 008 in order in the SQL
 Editor before starting this backend version. PostgreSQL startup creates only
 legacy demo tables; private-note tables are migration-managed and startup
 refuses to run if the migration marker is missing. Keep the API running while
@@ -800,6 +801,17 @@ Example:
 
 Remedial notes are stored separately from the approved topic notes and quiz. Regenerating them creates another remedial revision; it never overwrites the original study material. The follow-up questions are returned without their answer keys.
 
+
+### Private Dost chat
+
+- `POST /api/notes/{note_id}/chat` streams a Dost reply using server-supplied note context. Send `{"message":"Explain this simply","topic_id":123}` to discuss a specific topic, or omit `topic_id` for a general conversation about that note.
+- `GET /api/notes/{note_id}/chat/history` returns the last 30 messages for the note-level conversation. Add `?topic_id=123` to retrieve that topic's separate conversation.
+- Chat context includes the note's subject, language, learner level, saved instructions, and (when a topic is selected) its latest approved notes, latest remedial explanation, and revision-specific learning performance.
+- Conversations are isolated by owner, note and selected topic. Topic conversations do not leak into another topic's history. A note chat cannot read another user's note.
+- Dost is read-only. It can explain and clarify material but cannot modify notes, change syllabi, update reading progress or submit quizzes. Those actions remain explicit API operations.
+
+Migration 008 creates the private chat-message table with same-note foreign keys and owner-only RLS policies. Chat messages are removed when their parent note is deleted.
+
 ### Reading progress
 
 - `PUT /api/notes/{note_id}/topics/{topic_id}/reading-progress` — save percentage, status and last section.
@@ -812,7 +824,7 @@ Reading progress and reading events are stored separately from generated topic c
 
 ### Database migration
 
-For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001, 002, 003, 004, 005, 006 and 007 in order in the
+For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001 through 008 in order in the
 Supabase SQL Editor. Migration 003 adds composite foreign keys that ensure
 units, topic placements, content revisions and reading progress cannot connect
 records belonging to different notes or syllabus versions. Migration 004 links
@@ -821,7 +833,7 @@ position constraints for root and nested topics. Migration 005 adds durable
 owner-scoped generation jobs and replayable progress events with RLS. Migration 006
 adds owner-scoped quiz attempts and server-graded results with RLS. Migration 007
 adds per-revision performance aggregates and separately versioned remedial content.
-The backend checks migration level 7 before serving requests. Do not run these migrations against a live
+The backend checks migration level 8 before serving requests. Do not run these migrations against a live
 database until the schema has been reviewed and backed up.
 
 The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend is not connected to the private-note generation API yet.
