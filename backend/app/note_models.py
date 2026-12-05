@@ -566,6 +566,7 @@ class NotePracticeTest(Base):
     status: Mapped[str] = mapped_column(String(20), default="open")
     answers: Mapped[dict] = mapped_column(JSON, default=dict)
     results: Mapped[list] = mapped_column(JSON, default=list)
+    performance: Mapped[list] = mapped_column(JSON, default=list)
     score: Mapped[int] = mapped_column(Integer, default=0)
     total_questions: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
