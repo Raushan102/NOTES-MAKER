@@ -148,11 +148,11 @@ def create_research_search_router(
                 title=source.title,
                 publisher=source.publisher,
                 published_at=source.published_at,
-                content=source.content[:3500],
+                content=source.content[:2500],
                 content_sha256=source.content_sha256,
                 robots_status=source.robots_status.value,
                 terms_status=source.terms_status.value,
-                metadata={str(k)[:80]: str(v)[:200] for k, v in list(source.metadata.items())[:8]},
+                metadata={str(k)[:60]: str(v)[:120] for k, v in list(source.metadata.items())[:6]},
             ))
         return ResearchEvidenceResponse(results=results)
 
@@ -296,10 +296,10 @@ class RemoteResearchSearchClient:
                 raise ValueError("Research gateway returned evidence outside the requested set")
             returned_ids.add(item["citation_id"])
             safe_url = canonicalize_source_url(item["url"])
-            if len(item["content"]) > 3500 or not isinstance(item["metadata"], dict):
+            if len(item["content"]) > 2500 or not isinstance(item["metadata"], dict):
                 raise ValueError("Research gateway exceeded evidence field limits")
-            normalized.append({**item, "url": safe_url, "metadata": {
-                str(k)[:80]: str(v)[:200] for k, v in list(item["metadata"].items())[:8]
+            normalized.append({**item, "url": safe_url[:1000], "title": item["title"][:250], "publisher": item["publisher"][:150], "metadata": {
+                str(k)[:60]: str(v)[:120] for k, v in list(item["metadata"].items())[:6]
             }})
         if returned_ids != set(citation_ids):
             raise ValueError("Research gateway returned an incomplete evidence set")
