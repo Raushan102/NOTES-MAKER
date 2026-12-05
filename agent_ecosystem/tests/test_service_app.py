@@ -168,7 +168,13 @@ async def test_authenticated_end_to_end_generation_saves_and_streams_progress():
     async def get_structure(authorization: str | None = Header(default=None)):
         if authorization != "Bearer user-session-token":
             raise HTTPException(status_code=401)
-        return {"units": [{"title": "Unit 1", "topics": [{"id": 9, "title": "ERP evolution"}]}]}
+        return {
+            "note_id": 4,
+            "title": "Management Information Systems",
+            "metadata": {"subject": "ERP", "language": "English"},
+            "instructions": {"learner_level": "beginner"},
+            "units": [{"title": "Unit 1", "topics": [{"id": 9, "title": "ERP evolution"}]}],
+        }
 
     @backend.get("/api/notes/4/topics/9")
     async def get_topic(authorization: str | None = Header(default=None)):
