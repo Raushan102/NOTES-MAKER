@@ -68,6 +68,7 @@ class DynamicPlanner:
                 "name": role.name,
                 "description": role.description,
                 "capabilities": sorted(role.capabilities),
+                "available_tools": sorted(role.allowed_tools),
             }
             for role in self.agents.list_roles()
         ]
