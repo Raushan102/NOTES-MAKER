@@ -249,11 +249,11 @@ class ModelRouter:
         *,
         exclude_providers: frozenset[str] = frozenset(),
     ) -> ModelResponse:
-        \"\"\"Generate using configured candidates, optionally excluding failed providers.
+        """Generate using configured candidates, optionally excluding failed providers.
 
         Exclusions are used by the trusted recovery adapter to continue with
         configured fallbacks without replaying a provider already known to have failed.
-        \"\"\"
+        """
         candidates = [
             item for item in self.candidates(request)
             if item[0].provider not in exclude_providers
