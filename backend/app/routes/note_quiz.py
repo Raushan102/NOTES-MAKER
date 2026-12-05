@@ -68,6 +68,7 @@ def _refresh_topic_performance(
         bool(result.get("is_correct"))
         for attempt in attempts
         for result in reversed(attempt.results or [])
+        if result.get("selected_option_index") is not None
     ][:10]
     answer_count = len(recent_answers)
     score = learning.compute_score(recent_answers)
