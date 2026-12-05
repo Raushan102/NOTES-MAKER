@@ -35,7 +35,7 @@ async def test_api_client_uses_user_bearer_and_saves_with_version_guard():
     assert seen["url"] == "http://127.0.0.1:8000/api/notes/4/topics/7/content"
     assert seen["authorization"] == "Bearer short-lived-user-token"
     assert seen["payload"]["expected_version"] == 2
-    assert seen["payload"]["change_source"] == "agent_ecosystem"
+    assert seen["payload"]["change_source"] == "assistant"
 
 
 @pytest.mark.asyncio
