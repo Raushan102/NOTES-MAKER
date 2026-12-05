@@ -1,0 +1,144 @@
+"""NOTES-MAKER topic-generation bridge.
+
+The bridge delegates reasoning to a trusted task runner (normally the dynamic
+planner + MasterOrchestrator), then persists through NOTES-MAKER's authenticated
+version-checked API. It never writes to application tables directly.
+"""
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from ..tasks import Task
+from .notes_maker_api import NotesMakerAPIClient
+
+
+TaskRunner = Callable[[Task], Awaitable[Any]]
+
+
+class NotesMakerGenerationError(RuntimeError):
+    pass
+
+
+class NotesMakerGenerationBridge:
+    def __init__(
+        self,
+        *,
+        api: NotesMakerAPIClient,
+        task_runner: TaskRunner,
+    ) -> None:
+        self.api = api
+        self.task_runner = task_runner
+
+    async def generate_topic(
+        self,
+        *,
+        note_id: int,
+        topic_id: int,
+        access_token: str,
+        additional_instructions: str = "",
+    ) -> dict[str, Any]:
+        """Generate one topic, then save it using the version read before planning.
+
+        The caller's bearer token is used only for API requests and is never
+        included in Task.input, model prompts, logs, or checkpoint data.
+        """
+        note, structure, topic = await self._load_context(
+            note_id=note_id,
+            topic_id=topic_id,
+            access_token=access_token,
+        )
+        generation = topic.get("generation")
+        if not isinstance(generation, dict):
+            raise NotesMakerGenerationError("NOTES-MAKER topic response is missing generation metadata")
+        expected_version = generation.get("content_version")
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+            raise NotesMakerGenerationError("NOTES-MAKER topic has an invalid content version")
+
+        note_data = note.get("note_data")
+        note_data = note_data if isinstance(note_data, dict) else {}
+        metadata = note_data.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        instructions = topic.get("instructions")
+        instructions = instructions if isinstance(instructions, dict) else {}
+        task = Task(
+            goal=(
+                "Generate complete, accurate, learner-friendly study notes for "
+                "the selected topic. Follow the user's saved note instructions, "
+                "preserve the syllabus scope, and return a validated content object."
+            ),
+            input={
+                "application": "NOTES-MAKER",
+                "operation": "notes.generate_topic",
+                "note": {
+                    "id": note_id,
+                    "title": note.get("title"),
+                    "subject": metadata.get("subject") or note.get("title"),
+                    "description": metadata.get("description"),
+                    "language": metadata.get("language", "en"),
+                    "instructions": instructions,
+                },
+                "topic": {
+                    "id": topic_id,
+                    "title": topic.get("title"),
+                    "current_content": topic.get("content"),
+                    "current_content_version": expected_version,
+                },
+                "syllabus_structure": structure,
+                "additional_instructions": additional_instructions[:8000],
+                "output_contract": {
+                    "content": "JSON object matching the NOTES-MAKER topic content schema",
+                    "must_not_include": [
+                        "answer keys in public lesson content",
+                        "invented syllabus sections",
+                        "unverified factual claims",
+                    ],
+                },
+            },
+            required_capabilities=frozenset({"text"}),
+            allowed_tools=frozenset(),
+            retry_safe=False,
+        )
+        try:
+            generated = await self.task_runner(task)
+        except Exception as exc:
+            raise NotesMakerGenerationError("Agent ecosystem failed to generate topic content") from exc
+
+        if not isinstance(generated, dict):
+            raise NotesMakerGenerationError("Agent ecosystem returned a non-object result")
+        content = generated.get("content")
+        if not isinstance(content, dict):
+            raise NotesMakerGenerationError("Agent ecosystem result must contain a content object")
+
+        # The API performs Pydantic/domain validation, ownership checks and an
+        # optimistic version compare-and-swap. A 409 is surfaced, never retried
+        # with a refreshed version because that could overwrite a user's edits.
+        saved = await self.api.save_topic_content(
+            note_id,
+            topic_id,
+            expected_version=expected_version,
+            content=content,
+            access_token=access_token,
+            change_summary="Generated by the agent ecosystem",
+        )
+        return {
+            "task_id": task.task_id,
+            "note_id": note_id,
+            "topic_id": topic_id,
+            "expected_version": expected_version,
+            "saved": saved,
+        }
+
+    async def _load_context(
+        self, *, note_id: int, topic_id: int, access_token: str
+    ) -> tuple[dict, dict, dict]:
+        import asyncio
+
+        note = await self.api.get_note(note_id, access_token=access_token)
+        structure, topic = await asyncio.gather(
+            self.api.get_structure(note_id, access_token=access_token),
+            self.api.get_topic(note_id, topic_id, access_token=access_token),
+        )
+        if not all(isinstance(value, dict) for value in (note, structure, topic)):
+            raise NotesMakerGenerationError("NOTES-MAKER returned an invalid context response")
+        return note, structure, topic
