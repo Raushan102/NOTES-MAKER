@@ -19,7 +19,10 @@ CREATE TABLE IF NOT EXISTS public.note_topic_performance (
         REFERENCES public.user_notes(id, owner_id) ON DELETE CASCADE,
     CONSTRAINT fk_note_topic_performance_topic_same_note
         FOREIGN KEY (note_id, topic_id)
-        REFERENCES public.note_topics(note_id, id) ON DELETE CASCADE
+        REFERENCES public.note_topics(note_id, id) ON DELETE CASCADE,
+    CONSTRAINT fk_note_topic_performance_content_revision
+        FOREIGN KEY (topic_id, content_version)
+        REFERENCES public.note_topic_content_versions(topic_id, version) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS ix_note_topic_performance_owner_note
