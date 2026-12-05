@@ -215,17 +215,43 @@ async def test_authenticated_end_to_end_generation_saves_and_streams_progress():
     )
     task_inputs = []
 
+    def generated_content():
+        return {
+            "notes": {
+                "title": "ERP evolution",
+                "sections": [
+                    {"heading": "Definition", "body": "ERP integrates business processes."},
+                    {"heading": "History", "body": "ERP systems evolved from material planning."},
+                    {"heading": "Benefits", "body": "ERP improves information sharing."},
+                ],
+                "key_points": ["Integrated processes", "Shared information", "Centralized records"],
+            },
+            "questions": {
+                "questions": [
+                    {
+                        "stem": f"Question {index}: What does ERP integrate?",
+                        "options": [
+                            {"text": "Business processes"},
+                            {"text": "Only printers"},
+                            {"text": "Weather reports"},
+                            {"text": "Audio tracks"},
+                        ],
+                        "correct_index": 0,
+                        "explanation": "ERP integrates core business processes.",
+                        "difficulty": "easy",
+                    }
+                    for index in range(1, 6)
+                ]
+            },
+            "quality_check": {"notes_ok": True, "questions_ok": True, "issues": []},
+        }
+
     async def task_runner(task, *, on_progress=None):
         task_inputs.append(task.input)
         assert "user-session-token" not in repr(task.input)
         await on_progress("Executing planned work packages", 35)
         await on_progress("Independent quality verification", 88)
-        return {
-            "content": {
-                "notes": {"title": "ERP evolution", "sections": []},
-                "questions": {"questions": []},
-            }
-        }
+        return {"content": generated_content()}
 
     bridge = NotesMakerGenerationBridge(api=api, task_runner=task_runner)
     service = create_app(settings(), bridge_override=bridge)

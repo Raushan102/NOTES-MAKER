@@ -110,9 +110,16 @@ async def test_cancellation_marks_root_and_worker_checkpoints_cancelled():
             self.tasks[task.task_id] = task
 
     store = MemoryCheckpointStore()
+    async def master(_task):
+        return {"content": "{}"}
+
     agents.register(AgentRole(
         name="worker", description="Worker", capabilities=frozenset({"text"}),
         allowed_tools=frozenset(), handler=worker,
+    ))
+    agents.register(AgentRole(
+        name="master", description="Master", capabilities=frozenset({"text"}),
+        allowed_tools=frozenset(), handler=master, dispatchable=False,
     ))
     orchestrator = MasterOrchestrator(agents, max_workers=2, checkpoint_store=store)
     runtime = AgentRuntime(
