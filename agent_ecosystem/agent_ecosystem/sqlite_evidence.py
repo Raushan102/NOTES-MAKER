@@ -175,7 +175,7 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
             normalized.robots_status.value, normalized.terms_status.value,
             json.dumps(normalized.metadata, sort_keys=True, separators=(",", ":")),
         )
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 existing = db.execute(
@@ -223,13 +223,22 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
         if not isinstance(citation_id, str) or len(citation_id) != 16:
             raise ValueError("Citation ID is invalid")
         with closing(self._connect()) as db:
-            db.execute(
-                "INSERT OR IGNORE INTO evidence_task_links(task_id,citation_id) "
-                "SELECT ?, citation_id FROM evidence_sources WHERE citation_id=?",
-                (task_id, citation_id),
-            )
-            if db.execute("SELECT changes()").fetchone()[0] == 0:
-                raise KeyError(citation_id)
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                exists = db.execute(
+                    "SELECT 1 FROM evidence_sources WHERE citation_id=?",
+                    (citation_id,),
+                ).fetchone()
+                if exists is None:
+                    raise KeyError(citation_id)
+                db.execute(
+                    "INSERT OR IGNORE INTO evidence_task_links(task_id,citation_id) VALUES(?,?)",
+                    (task_id, citation_id),
+                )
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
 
     def get_for_task(self, task_id: str, citation_id: str) -> ResearchSource:
         with closing(self._connect()) as db:
