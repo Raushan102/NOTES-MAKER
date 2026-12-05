@@ -860,8 +860,13 @@ Available tools:
 
 - `search_notes(query, limit)` — search only the authenticated user's notes.
 - `get_topic_content(note_id, topic_id)` — read one topic from that user's current syllabus. Quiz answer keys are never returned.
-- `propose_note_update(...)` — save a short-lived proposal and return an exact preview plus a one-time confirmation code. This tool never edits topic content.
-- `confirm_note_update(proposal_id, confirmation_code)` — commit the proposal only when the caller supplies the code shown in the preview. The code must be returned by the user in a separate explicit approval; DOST must not invent or assume approval.
+- `propose_note_update(...)` — save a short-lived proposal and return an exact preview and proposal ID. This tool never edits topic content.
+
+The application confirms a proposal through the authenticated REST endpoint
+`POST /api/notes/{note_id}/edit-proposals/{proposal_id}/confirm` with
+`{"confirm": true}`. This endpoint is deliberately not exposed as an MCP tool:
+only the application's explicit user-confirmation action should call it. The
+future frontend must show the full preview and require the user to press Confirm.
 
 Proposals expire after ten minutes, are bound to the authenticated owner,
 note, topic and expected content version, and can be confirmed only once.
@@ -871,9 +876,10 @@ audit summary. A stale proposal is rejected instead of overwriting newer work.
 Migration 013 must be applied after migrations 001–012 before connecting to
 Supabase PostgreSQL. SQLite development creates the proposal table on startup.
 
-This is an MCP server transport and tool implementation; a desktop/IDE MCP
-client or the future in-app DOST agent still needs to be configured to connect
-to this endpoint and forward the signed-in user's access token.
+This is an MCP server transport and tool implementation. A desktop/IDE MCP
+client or the future in-app DOST agent still needs to connect to this endpoint
+and forward the signed-in user's access token. The frontend confirmation UI
+is not yet connected; until then, proposals remain pending and no edits are saved.
 
 ### Reading progress
 
