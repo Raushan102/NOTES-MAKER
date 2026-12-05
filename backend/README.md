@@ -613,7 +613,7 @@ migration files in order in **Supabase Dashboard → SQL Editor**:
 9. `backend/migrations/009_private_note_quiz_answer_keys.sql`
 10. `backend/migrations/010_note_practice_tests.sql`
 11. `backend/migrations/011_note_remedial_quiz_attempts.sql`
-12. `backend/migrations/012_force_private_note_rls.sql`
+12. `backend/migrations/012_force_private_note_rls.sql`\n13. `backend/migrations/013_dost_mcp_edit_proposals.sql`
 
 These migrations create and secure the private-note tables, associate each
 content revision with the syllabus version under which it was created, harden
@@ -841,6 +841,40 @@ Remedial notes are stored separately from the approved topic notes and quiz. Reg
 
 Migration 008 creates the private chat-message table with same-note foreign keys and owner-only RLS policies. Migration 009 moves topic and remedial quiz answer keys into the non-exposed PostgreSQL `private` schema and removes them from public note JSON. Migration 010 adds owner-scoped multi-topic practice-test sessions. Migration 011 adds owner-scoped, revision-specific remedial quiz attempts. Migration 012 forces RLS on every private-note table, including chat, practice-test and remedial-attempt tables.
 
+
+### DOST MCP server
+
+The backend exposes the official Model Context Protocol Streamable HTTP transport
+at `/mcp/` (for example, `http://localhost:8000/mcp/`). MCP clients must send
+the same Supabase access token used by the REST API:
+
+```http
+Authorization: Bearer <supabase_access_token>
+```
+
+The server validates that token against Supabase Auth on every tool call. It
+does not accept an owner ID as a tool argument and does not expose direct SQL
+or database access.
+
+Available tools:
+
+- `search_notes(query, limit)` — search only the authenticated user's notes.
+- `get_topic_content(note_id, topic_id)` — read one topic from that user's current syllabus. Quiz answer keys are never returned.
+- `propose_note_update(...)` — save a short-lived proposal and return an exact preview plus a one-time confirmation code. This tool never edits topic content.
+- `confirm_note_update(proposal_id, confirmation_code)` — commit the proposal only when the caller supplies the code shown in the preview. The code must be returned by the user in a separate explicit approval; DOST must not invent or assume approval.
+
+Proposals expire after ten minutes, are bound to the authenticated owner,
+note, topic and expected content version, and can be confirmed only once.
+The final save uses the existing atomic topic-version check and creates a
+normal immutable content revision with `change_source=dost` and the supplied
+audit summary. A stale proposal is rejected instead of overwriting newer work.
+Migration 013 must be applied after migrations 001–012 before connecting to
+Supabase PostgreSQL. SQLite development creates the proposal table on startup.
+
+This is an MCP server transport and tool implementation; a desktop/IDE MCP
+client or the future in-app DOST agent still needs to be configured to connect
+to this endpoint and forward the signed-in user's access token.
+
 ### Reading progress
 
 - `PUT /api/notes/{note_id}/topics/{topic_id}/reading-progress` — save percentage, status and last section.
@@ -862,7 +896,7 @@ position constraints for root and nested topics. Migration 005 adds durable
 owner-scoped generation jobs and replayable progress events with RLS. Migration 006
 adds owner-scoped quiz attempts and server-graded results with RLS. Migration 007
 adds per-revision performance aggregates and separately versioned remedial content.
-Migration 012 forces RLS on all private-note tables. The backend reapplies the authenticated role and verified JWT claims at the start of every database transaction, including after commits. The backend checks migration level 12 before serving requests. Do not run these migrations against a live
+Migration 012 forces RLS on all private-note tables. Migration 013 adds durable, owner-scoped DOST edit proposals with a ten-minute expiry and forced RLS. The backend reapplies the authenticated role and verified JWT claims at the start of every database transaction, including after commits. The backend checks migration level 13 before serving requests. Do not run these migrations against a live
 database until the schema has been reviewed and backed up.
 
 The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend is not connected to the private-note generation API yet.
