@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import inspect
 from typing import Any
 
 from .agents import AgentRegistry
@@ -68,13 +69,21 @@ class AgentRuntime:
             raise RuntimeSynthesisError(outcomes.summary)
         return outcomes[0]
 
-    async def run(self, task: Task) -> Any | FailureReport:
+    async def run(self, task: Task, *, on_progress: Any = None) -> Any | FailureReport:
+        async def report(stage: str, percent: int) -> None:
+            if on_progress is None:
+                return
+            result = on_progress(stage, percent)
+            if inspect.isawaitable(result):
+                await result
+
         async def synthesize(parent: Task, plan: Any, worker_results: list[Any]) -> dict[str, Any]:
             feedback: list[str] = []
             synthesis_metadata: dict[str, Any] = {}
             final_content: dict[str, Any] | None = None
 
             for round_number in range(self.max_verification_rounds + 1):
+                await report("Master agent is combining the work", 78)
                 raw = await self._invoke_role(
                     parent,
                     self.master_role,
@@ -97,6 +106,7 @@ class AgentRuntime:
                 if self.verifier_role is None:
                     break
 
+                await report("Independent quality verification", 88)
                 verifier_raw = await self._invoke_role(
                     parent,
                     self.verifier_role,
@@ -132,7 +142,7 @@ class AgentRuntime:
             }
 
         return await self.orchestrator.execute_task(
-            task, self.planner, result_merger=synthesize
+            task, self.planner, result_merger=synthesize, on_progress=on_progress
         )
 
     @classmethod
