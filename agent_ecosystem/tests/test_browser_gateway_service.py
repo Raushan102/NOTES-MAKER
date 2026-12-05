@@ -1,5 +1,6 @@
 from urllib.parse import urlsplit
 
+import httpx
 import pytest
 
 from agent_ecosystem.acquisition import FetchedDocument
@@ -75,7 +76,8 @@ def test_gateway_requires_explicit_allowlist_and_manual_terms_approval():
         )
 
 
-def test_gateway_service_bootstraps_with_explicit_domain_and_terms_policy():
+@pytest.mark.asyncio
+async def test_gateway_service_bootstraps_with_explicit_domain_and_terms_policy():
     fetcher = FakeFetcher()
     settings = BrowserGatewaySettings(
         service_token="g" * 40,
@@ -84,7 +86,10 @@ def test_gateway_service_bootstraps_with_explicit_domain_and_terms_policy():
     )
     app = create_browser_gateway_service(settings, fetcher=fetcher)
     assert app.title == "Private Browser Network Gateway"
-    assert any(
-        getattr(route, "path", None) == "/internal/research-search"
-        for route in app.routes
-    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://gateway") as client:
+        response = await client.post(
+            "/internal/research-search",
+            json={"query": "agents"},
+        )
+    assert response.status_code == 401
