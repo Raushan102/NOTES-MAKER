@@ -7,6 +7,7 @@ that graph assumes a computer-science/data-structures syllabus and seed data.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 from app.errors import AIValidationError
@@ -110,9 +111,17 @@ def _review_message(
     )
 
 
-async def generate_topic_content(context: dict[str, Any]) -> tuple[NoteGeneratedContent, dict[str, str]]:
+async def generate_topic_content(
+    context: dict[str, Any],
+    report: Callable[[str, int], None] | None = None,
+) -> tuple[NoteGeneratedContent, dict[str, str]]:
     """Generate, independently check, and review one topic's notes and quiz."""
+    def progress(stage: str, percent: int) -> None:
+        if report is not None:
+            report(stage, percent)
+
     message = _context_message(context)
+    progress("Writing study notes", 15)
     models: dict[str, str] = {}
 
     notes_used: dict[str, str] = {}
@@ -121,10 +130,12 @@ async def generate_topic_content(context: dict[str, Any]) -> tuple[NoteGenerated
     notes = await call_structured(
         "notes", NOTES_SYSTEM, message, Notes, used=notes_used
     )
+    progress("Creating quiz questions", 42)
     questions = await call_structured(
         "quiz", QUIZ_SYSTEM, message, QuestionSet, used=quiz_used
     )
 
+    progress("Checking quiz answers", 68)
     answer_check = await call_structured(
         "review",
         ANSWER_CHECK_SYSTEM,
@@ -146,6 +157,7 @@ async def generate_topic_content(context: dict[str, Any]) -> tuple[NoteGenerated
             "Question positions: " + ", ".join(str(index + 1) for index in mismatches)
         )
 
+    progress("Reviewing generated content", 84)
     review = await call_structured(
         "review",
         REVIEW_SYSTEM,
@@ -164,6 +176,7 @@ async def generate_topic_content(context: dict[str, Any]) -> tuple[NoteGenerated
         "quiz": quiz_used.get("model", "unknown"),
         "review": review_used.get("model", "unknown"),
     }
+    progress("Finalizing content", 96)
     content = NoteGeneratedContent(
         notes=notes,
         questions=questions,
