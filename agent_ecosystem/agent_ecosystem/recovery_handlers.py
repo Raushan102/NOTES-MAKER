@@ -68,6 +68,8 @@ class RecoveryHandlerRegistry:
         self._handlers[action] = RegisteredRecoveryHandler(handler, validator)
 
     def has(self, action: RecoveryAction) -> bool:
+        if action == RecoveryAction.ALTERNATE_TOOL:
+            return bool(self._alternate_tools)
         return action in self._handlers
 
     def get(self, action: RecoveryAction) -> RegisteredRecoveryHandler:
