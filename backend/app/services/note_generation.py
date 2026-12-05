@@ -13,8 +13,7 @@ from typing import Any
 from app.errors import AIValidationError
 from app.llm import prompts
 from app.llm.retry import call_structured
-from app.schemas.note_generation import NoteGeneratedContent, NoteGenerationReview
-from app.schemas.notes import Notes
+from app.schemas.note_generation import NoteGeneratedContent, NoteGenerationNotes, NoteGenerationReview
 from app.schemas.quiz import AnswerCheckOutput, QuestionSet
 
 
@@ -128,7 +127,7 @@ async def generate_topic_content(
     quiz_used: dict[str, str] = {}
     review_used: dict[str, str] = {}
     notes = await call_structured(
-        "notes", NOTES_SYSTEM, message, Notes, used=notes_used
+        "notes", NOTES_SYSTEM, message, NoteGenerationNotes, used=notes_used
     )
     progress("Creating quiz questions", 42)
     questions = await call_structured(
