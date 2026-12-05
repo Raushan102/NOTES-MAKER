@@ -25,6 +25,11 @@ from .research import (
     canonicalize_source_url,
 )
 from .remote_browser_gateway import create_browser_gateway_app
+from .remote_research_search import create_research_search_router
+from .search_catalog import PolicyEnforcedSearchFetcher, SearchCatalog
+from .mediawiki_search import MediaWikiSearchProvider
+from .arxiv_search import ArxivSearchProvider
+from .crossref_search import CrossrefSearchProvider
 
 
 USER_AGENT = "NOTES-MAKER-AgentEcosystem"
@@ -129,6 +134,8 @@ class BrowserGatewaySettings:
     max_total_bytes: int = 12_000_000
     max_resource_bytes: int = 3_000_000
     minimum_interval_seconds: float = 1.0
+    search_max_results: int = 8
+    search_timeout_seconds: float = 20.0
 
     def __post_init__(self):
         if len(self.service_token) < 32:
@@ -139,6 +146,8 @@ class BrowserGatewaySettings:
             raise ValueError("Terms-approved domains must be within the research allow-list")
         if self.max_requests < 1 or self.max_total_bytes < 1 or self.max_resource_bytes < 1:
             raise ValueError("Gateway limits must be positive")
+        if not 1 <= self.search_max_results <= 20 or self.search_timeout_seconds <= 0:
+            raise ValueError("Research search limits are invalid")
 
     @classmethod
     def from_env(cls):
@@ -157,6 +166,8 @@ class BrowserGatewaySettings:
             max_total_bytes=int(os.getenv("BROWSER_GATEWAY_MAX_TOTAL_BYTES", "12000000")),
             max_resource_bytes=int(os.getenv("BROWSER_GATEWAY_MAX_RESOURCE_BYTES", "3000000")),
             minimum_interval_seconds=float(os.getenv("RESEARCH_MIN_DOMAIN_INTERVAL", "1.0")),
+            search_max_results=int(os.getenv("RESEARCH_SEARCH_MAX_RESULTS", "8")),
+            search_timeout_seconds=float(os.getenv("RESEARCH_SEARCH_TIMEOUT_SECONDS", "20")),
         )
 
 
@@ -194,6 +205,40 @@ def create_browser_gateway_service(
         ),
     )
     app = create_browser_gateway_app(gateway, service_token=chosen.service_token)
+
+    # Search providers run only inside this egress-controlled gateway. They
+    # receive a policy-enforcing fetcher, never a raw HTTP client.
+    search_fetcher = PolicyEnforcedSearchFetcher(
+        policy=policy,
+        permission_checker=acquisition.permission_checker,
+        rate_limiter=acquisition.rate_limiter,
+        transport=transport,
+    )
+    providers = {
+        "mediawiki": MediaWikiSearchProvider(
+            fetcher=search_fetcher,
+            timeout_seconds=chosen.search_timeout_seconds,
+            max_response_bytes=min(chosen.max_resource_bytes, 1_000_000),
+        ),
+        "arxiv": ArxivSearchProvider(
+            fetcher=search_fetcher,
+            timeout_seconds=chosen.search_timeout_seconds,
+            max_response_bytes=min(chosen.max_resource_bytes, 2_000_000),
+        ),
+        "crossref": CrossrefSearchProvider(
+            fetcher=search_fetcher,
+            timeout_seconds=chosen.search_timeout_seconds,
+            max_response_bytes=min(chosen.max_resource_bytes, 2_000_000),
+        ),
+    }
+    catalog = SearchCatalog(
+        providers=providers,
+        policy=policy,
+        permission_checker=acquisition.permission_checker,
+    )
+    app.include_router(
+        create_research_search_router(catalog, service_token=chosen.service_token)
+    )
 
     @app.get("/health")
     async def health():
