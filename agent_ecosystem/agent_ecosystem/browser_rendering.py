@@ -33,6 +33,25 @@ class BrowserRenderLimits:
             raise ValueError("Browser redirect and timeout limits are invalid")
 
 
+@dataclass(frozen=True)
+class BrowserSearchInteraction:
+    """One safe public GET search form interaction; never an authenticated form."""
+
+    input_selector: str
+    query: str
+    submit_selector: str
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("input_selector", self.input_selector),
+            ("submit_selector", self.submit_selector),
+        ):
+            if not isinstance(value, str) or not value.strip() or len(value) > 300:
+                raise ValueError(f"{name} must contain 1 to 300 characters")
+        if not isinstance(self.query, str) or not self.query.strip() or len(self.query) > 500:
+            raise ValueError("query must contain 1 to 500 characters")
+
+
 class BrowserNetworkGateway:
     """Fetch browser subresources exclusively through research policy adapters."""
 
@@ -123,7 +142,54 @@ class PlaywrightBrowserRenderer:
             previous = previous.redirected_from
         return depth
 
-    async def render(self, url: str) -> ExtractedDocument:
+    async def _submit_public_get_search(self, page, search: BrowserSearchInteraction) -> None:
+        """Fill one non-secret text/search input in a same-origin GET form."""
+        input_locator = page.locator(search.input_selector)
+        if await input_locator.count() != 1:
+            raise BrowserAcquisitionError("Search input selector must match exactly one element")
+        input_metadata = await input_locator.evaluate(
+            "(el) => ({type: (el.getAttribute('type') || 'text').toLowerCase(), "
+            "disabled: el.disabled, readOnly: el.readOnly, form: el.form})"
+        )
+        if (
+            input_metadata["type"] not in {"text", "search"}
+            or input_metadata["disabled"]
+            or input_metadata["readOnly"]
+            or input_metadata["form"] is None
+        ):
+            raise BrowserAcquisitionError(
+                "Only an enabled text/search input in a public GET form may be used"
+            )
+
+        form_locator = input_locator.locator("xpath=ancestor::form[1]")
+        form_metadata = await form_locator.evaluate(
+            "(form) => ({method: (form.method || 'get').toLowerCase(), action: form.action})"
+        )
+        if form_metadata["method"] != "get":
+            raise BrowserAcquisitionError("Browser interactions permit public GET search forms only")
+        if await form_locator.locator('input[type="password"]').count():
+            raise BrowserAcquisitionError("Authenticated forms are not supported")
+        action = canonicalize_source_url(form_metadata["action"])
+        current = urlsplit(page.url)
+        target = urlsplit(action)
+        if (current.scheme, current.hostname, current.port) != (
+            target.scheme, target.hostname, target.port
+        ):
+            raise BrowserAcquisitionError("Search form action must remain on the current page origin")
+
+        submit = form_locator.locator(search.submit_selector)
+        if await submit.count() != 1:
+            raise BrowserAcquisitionError("Search submit selector must match exactly one form control")
+        submit_type = (await submit.get_attribute("type") or "submit").lower()
+        if submit_type != "submit":
+            raise BrowserAcquisitionError("Only a submit control may trigger a search form")
+        await input_locator.fill(search.query)
+        await submit.click()
+        await page.wait_for_load_state("domcontentloaded")
+
+    async def render(
+        self, url: str, *, search: BrowserSearchInteraction | None = None
+    ) -> ExtractedDocument:
         try:
             from playwright.async_api import async_playwright
         except ImportError as exc:
@@ -194,6 +260,8 @@ class PlaywrightBrowserRenderer:
 
                 try:
                     await page.goto(start_url, wait_until="domcontentloaded")
+                    if search is not None:
+                        await self._submit_public_get_search(page, search)
                     await page.wait_for_load_state("networkidle", timeout=min(
                         int(self.limits.timeout_seconds * 1000), 5000
                     ))
