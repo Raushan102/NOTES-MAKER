@@ -162,17 +162,18 @@ async def generate_note_topic(
         db.refresh(job)
     except IntegrityError as exc:
         db.rollback()
-        active_job = db.scalar(
-            select(NoteGenerationJob)
-            .where(
-                NoteGenerationJob.owner_id == user["id"],
-                NoteGenerationJob.note_id == note_id,
-                NoteGenerationJob.topic_id == topic_id,
-                NoteGenerationJob.status.in_(("queued", "generating")),
+        with owner_session(user["id"]) as session:
+            active_job = session.scalar(
+                select(NoteGenerationJob)
+                .where(
+                    NoteGenerationJob.owner_id == user["id"],
+                    NoteGenerationJob.note_id == note_id,
+                    NoteGenerationJob.topic_id == topic_id,
+                    NoteGenerationJob.status.in_(("queued", "generating")),
+                )
+                .order_by(NoteGenerationJob.created_at.desc())
+                .limit(1)
             )
-            .order_by(NoteGenerationJob.created_at.desc())
-            .limit(1)
-        )
         if active_job is not None:
             response.status_code = status.HTTP_202_ACCEPTED
             return {
