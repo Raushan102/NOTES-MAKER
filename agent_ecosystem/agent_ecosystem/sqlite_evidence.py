@@ -111,10 +111,17 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
                     "INSERT INTO evidence_meta(key,value) VALUES('schema_version',?)",
                     (str(self.SCHEMA_VERSION),),
                 )
-            elif int(row["value"]) != self.SCHEMA_VERSION:
-                raise RuntimeError(
-                    f"Unsupported evidence database schema version: {row['value']}"
-                )
+            else:
+                current_version = int(row["value"])
+                if current_version not in {1, self.SCHEMA_VERSION}:
+                    raise RuntimeError(
+                        f"Unsupported evidence database schema version: {row['value']}"
+                    )
+                if current_version < self.SCHEMA_VERSION:
+                    db.execute(
+                        "UPDATE evidence_meta SET value=? WHERE key='schema_version'",
+                        (str(self.SCHEMA_VERSION),),
+                    )
         try:
             os.chmod(self.db_path, 0o600)
         except OSError:
