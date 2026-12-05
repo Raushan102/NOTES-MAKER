@@ -454,3 +454,80 @@ def test_syllabus_prompt_preserves_repeated_entries():
 
     assert "preserve repeated topic titles" in NOTE_SYLLABUS_SYSTEM.lower()
     assert "do not merge separate syllabus entries" in NOTE_SYLLABUS_SYSTEM.lower()
+
+
+
+def test_private_topic_quiz_hides_answer_key_and_is_owner_scoped(client, parsed_plan):
+    authenticate(USER_A)
+    note_id = create_note(client)
+    created = client.post(
+        f"/api/notes/{note_id}/syllabus",
+        json={"text": "Unit 1: Raster Graphics"},
+    )
+    assert created.status_code == 201, created.text
+    topic_id = created.json()["units"][0]["topics"][0]["topic_id"]
+
+    quiz = {
+        "questions": [{
+            "stem": f"What is raster concept number {index}?",
+            "options": [
+                {"text": f"Option {option}", "misunderstanding": None if option == 1 else "A distractor."}
+                for option in range(4)
+            ],
+            "correct_index": 1,
+            "explanation": "Option 1 is correct because it matches the definition.",
+            "difficulty": "easy",
+        } for index in range(5)]
+    }
+    saved = client.put(
+        f"/api/notes/{note_id}/topics/{topic_id}/content",
+        json={
+            "expected_version": 0,
+            "content": {
+                "notes": {"title": "Raster Graphics", "sections": [], "key_points": []},
+                "questions": quiz,
+            },
+        },
+    )
+    assert saved.status_code == 200, saved.text
+
+    response = client.get(f"/api/notes/{note_id}/topics/{topic_id}/quiz")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert len(body["questions"]) == 5
+    assert body["questions"][0]["options"] == [
+        "Option 0", "Option 1", "Option 2", "Option 3"
+    ]
+    assert "correct_index" not in response.text
+    assert "explanation" not in response.text
+    assert "misunderstanding" not in response.text
+
+    authenticate(USER_B)
+    assert client.get(f"/api/notes/{note_id}/topics/{topic_id}/quiz").status_code == 404
+
+
+def test_private_topic_quiz_rejects_non_current_topic(client, monkeypatch, parsed_plan):
+    authenticate(USER_A)
+    note_id = create_note(client)
+    created = client.post(
+        f"/api/notes/{note_id}/syllabus",
+        json={"text": "Unit 1: Raster Graphics"},
+    )
+    topic_id = created.json()["units"][0]["topics"][0]["topic_id"]
+
+    from app.routes import note_hierarchy
+
+    async def replacement_plan(*_args, **_kwargs):
+        return NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="New Unit", topics=[NoteTopicPlan(title="Only New Topic")])
+        ])
+
+    monkeypatch.setattr(note_hierarchy, "call_structured", replacement_plan)
+    updated = client.post(
+        f"/api/notes/{note_id}/syllabus",
+        json={"text": "A completely replaced syllabus."},
+    )
+    assert updated.status_code == 201, updated.text
+
+    response = client.get(f"/api/notes/{note_id}/topics/{topic_id}/quiz")
+    assert response.status_code == 409
