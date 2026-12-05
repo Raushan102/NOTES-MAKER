@@ -23,6 +23,7 @@ from app.note_models import (
     NoteSyllabusVersion,
     NoteTopic,
     NoteTopicContentVersion,
+    NoteTopicQuizAnswerKey,
     NoteTopicPlacement,
     NoteUnit,
 )
@@ -238,7 +239,7 @@ def _topic_tree(
                 "error": displayed_error,
                 "updated_at": displayed_updated_at,
             },
-            "content": content_row.content if content_row else None,
+            "content": split_quiz_content(content_row.content)[0] if content_row else None,
             "subtopics": _topic_tree(
                 db, placements, topics, note_id, syllabus_version_number,
                 include_unlinked_content, placement.id
@@ -821,24 +822,67 @@ def save_topic_content(
         instructions = note_data["instructions"]
     else:
         instructions = syllabus.instructions_snapshot if syllabus else {}
+    try:
+        public_content, answer_key = split_quiz_content(payload.content)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    question_set = public_content.get("questions")
+    public_questions = question_set.get("questions") if isinstance(question_set, dict) else None
+    if isinstance(public_questions, list) and public_questions and answer_key is None:
+        previous = db.scalar(
+            select(NoteTopicContentVersion).where(
+                NoteTopicContentVersion.note_id == note_id,
+                NoteTopicContentVersion.topic_id == topic_id,
+                NoteTopicContentVersion.version == current_version,
+            )
+        )
+        previous_content = previous.content if previous and isinstance(previous.content, dict) else {}
+        previous_questions = previous_content.get("questions")
+        previous_questions = previous_questions.get("questions") if isinstance(previous_questions, dict) else None
+        previous_key = db.scalar(
+            select(NoteTopicQuizAnswerKey).where(
+                NoteTopicQuizAnswerKey.note_id == note_id,
+                NoteTopicQuizAnswerKey.topic_id == topic_id,
+                NoteTopicQuizAnswerKey.source_content_version == current_version,
+                NoteTopicQuizAnswerKey.quiz_type == "topic",
+            )
+        ) if previous_questions == public_questions else None
+        if previous_key is None:
+            raise HTTPException(
+                status_code=422,
+                detail="A new quiz must include a valid answer key for every question.",
+            )
+        answer_key = previous_key.answer_key
+
     row = NoteTopicContentVersion(
         note_id=note_id,
         topic_id=topic_id,
         syllabus_version_id=syllabus.id if syllabus else None,
         version=new_version,
-        content=payload.content,
+        content=public_content,
         change_source=payload.change_source,
         change_summary=payload.change_summary,
         instructions_snapshot=instructions,
         changed_by=user["id"],
     )
     db.add(row)
+    db.flush()
+    if answer_key is not None:
+        db.add(NoteTopicQuizAnswerKey(
+            owner_id=user["id"],
+            note_id=note_id,
+            topic_id=topic_id,
+            source_content_version=new_version,
+            quiz_type="topic",
+            answer_key=answer_key,
+        ))
     db.commit()
     return {
         "topic_id": topic_id,
         "version": new_version,
         "generation_status": "completed",
-        "content": row.content,
+        "content": public_content,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
@@ -863,7 +907,7 @@ def list_topic_content_versions(
     ).all()
     return [{
         "version": row.version,
-        "content": row.content,
+        "content": split_quiz_content(row.content)[0],
         "change_source": row.change_source,
         "change_summary": row.change_summary,
         "syllabus_version_id": row.syllabus_version_id,
