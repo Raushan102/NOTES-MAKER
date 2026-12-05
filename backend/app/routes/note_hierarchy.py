@@ -656,7 +656,7 @@ def get_note_topic(
             "error": topic.generation_error,
             "updated_at": topic.updated_at.isoformat() if topic.updated_at else None,
         },
-        "content": content_row.content if content_row else None,
+        "content": split_quiz_content(content_row.content)[0] if content_row else None,
         "instructions": (note.note_data or {}).get("instructions", {}),
     }
 
