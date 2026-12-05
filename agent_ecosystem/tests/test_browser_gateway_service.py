@@ -92,6 +92,6 @@ async def test_gateway_service_bootstraps_with_explicit_domain_and_terms_policy(
     async with httpx.AsyncClient(transport=transport, base_url="http://gateway") as client:
         response = await client.post(
             "/internal/research-search",
-            json={"query": "agents"},
+            json={"query": "agents", "task_id": "task-a"},
         )
     assert response.status_code == 401
