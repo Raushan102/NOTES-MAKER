@@ -58,20 +58,95 @@ jobs:
           CREATE FUNCTION auth.uid() RETURNS UUID
           LANGUAGE sql STABLE AS 'SELECT NULL::UUID';
           SQL
-      - name: Validate PostgreSQL migrations
+      - name: Validate PostgreSQL migrations and quiz-key backfill
         env:
           PGPASSWORD: postgres
         run: |
-          for migration in migrations/001_user_notes_rls.sql migrations/002_structured_user_notes.sql migrations/003_note_relationship_integrity.sql migrations/004_note_history_and_constraints.sql migrations/005_note_generation_jobs.sql migrations/006_note_quiz_attempts.sql migrations/007_note_topic_performance_and_remedial.sql migrations/008_note_scoped_dost_chat.sql migrations/009_private_note_quiz_answer_keys.sql migrations/010_note_practice_tests.sql; do
+          for migration in migrations/001_user_notes_rls.sql migrations/002_structured_user_notes.sql migrations/003_note_relationship_integrity.sql migrations/004_note_history_and_constraints.sql migrations/005_note_generation_jobs.sql migrations/006_note_quiz_attempts.sql migrations/007_note_topic_performance_and_remedial.sql migrations/008_note_scoped_dost_chat.sql; do
             psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$migration"
           done
-          # The additive hardening, job, quiz, performance, chat, private-key and practice-test migrations are intentionally re-runnable.
+          # Create one old-format topic quiz and remedial quiz so migration 009
+          # must move their answer keys and sanitize the public JSON.
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            v_owner UUID := '11111111-1111-4111-8111-111111111111';
+            v_note BIGINT;
+            v_syllabus BIGINT;
+            v_unit BIGINT;
+            v_topic BIGINT;
+          BEGIN
+            INSERT INTO auth.users(id) VALUES (v_owner) ON CONFLICT DO NOTHING;
+            INSERT INTO public.user_notes(owner_id, title, note_data)
+            VALUES (v_owner, 'Migration fixture', '{"metadata":{"subject":"Testing"}}'::jsonb)
+            RETURNING id INTO v_note;
+            INSERT INTO public.note_syllabus_versions(
+              note_id, version, raw_text, parse_status, parsed_at
+            ) VALUES (v_note, 1, 'Unit 1: Example', 'completed', now())
+            RETURNING id INTO v_syllabus;
+            INSERT INTO public.note_units(note_id, syllabus_version_id, title, position)
+            VALUES (v_note, v_syllabus, 'Unit 1', 0)
+            RETURNING id INTO v_unit;
+            INSERT INTO public.note_topics(note_id, stable_key, title, generation_status, content_version)
+            VALUES (v_note, 'example-topic', 'Example Topic', 'completed', 1)
+            RETURNING id INTO v_topic;
+            INSERT INTO public.note_topic_placements(
+              note_id, syllabus_version_id, unit_id, topic_id, title, position
+            ) VALUES (v_note, v_syllabus, v_unit, v_topic, 'Example Topic', 0);
+            INSERT INTO public.note_topic_content_versions(
+              note_id, topic_id, syllabus_version_id, version, content, changed_by
+            ) VALUES (
+              v_note, v_topic, v_syllabus, 1,
+              '{"notes":{"title":"Example"},"questions":{"questions":[{"stem":"Topic question","options":[{"text":"A","misunderstanding":"Wrong A"},{"text":"B","misunderstanding":null},{"text":"C","misunderstanding":"Wrong C"},{"text":"D","misunderstanding":"Wrong D"}],"correct_index":1,"explanation":"B is correct.","difficulty":"easy"}]}}'::jsonb,
+              v_owner
+            );
+            INSERT INTO public.note_topic_remedial_versions(
+              owner_id, note_id, topic_id, source_content_version, version, content
+            ) VALUES (
+              v_owner, v_note, v_topic, 1, 1,
+              '{"title":"Review","sections":[],"check_questions":[{"stem":"Remedial question","options":[{"text":"A","misunderstanding":"Wrong A"},{"text":"B","misunderstanding":null},{"text":"C","misunderstanding":"Wrong C"},{"text":"D","misunderstanding":"Wrong D"}],"correct_index":1,"explanation":"B is correct.","difficulty":"easy"}]}'::jsonb
+            );
+          END
+          $$;
+          SQL
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/009_private_note_quiz_answer_keys.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/010_note_practice_tests.sql
+          # Additive migrations are intentionally safe to repeat.
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/004_note_history_and_constraints.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/005_note_generation_jobs.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/006_note_quiz_attempts.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/007_note_topic_performance_and_remedial.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/008_note_scoped_dost_chat.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/009_private_note_quiz_answer_keys.sql
-          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/009_private_note_quiz_answer_keys.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/010_note_practice_tests.sql
-          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/010_note_practice_tests.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            v_topic BIGINT;
+          BEGIN
+            SELECT id INTO v_topic FROM public.note_topics WHERE stable_key = 'example-topic';
+            IF (SELECT (content#>'{questions,questions,0}') ? 'correct_index'
+                FROM public.note_topic_content_versions WHERE topic_id = v_topic AND version = 1) THEN
+              RAISE EXCEPTION 'Topic answer key remained in public note JSON';
+            END IF;
+            IF (SELECT jsonb_typeof(content#>'{questions,questions,0,options,0}')
+                FROM public.note_topic_content_versions WHERE topic_id = v_topic AND version = 1) <> 'string' THEN
+              RAISE EXCEPTION 'Public topic option text was not preserved as a string';
+            END IF;
+            IF (SELECT answer_key#>>'{questions,0,correct_index}'
+                FROM private.note_topic_quiz_answer_keys
+                WHERE topic_id = v_topic AND quiz_type = 'topic') <> '1' THEN
+              RAISE EXCEPTION 'Topic answer key was not moved to the private schema';
+            END IF;
+            IF (SELECT (content->'check_questions'->0) ? 'correct_index'
+                FROM public.note_topic_remedial_versions WHERE topic_id = v_topic AND version = 1) THEN
+              RAISE EXCEPTION 'Remedial answer key remained in public note JSON';
+            END IF;
+            IF (SELECT answer_key#>>'{questions,0,correct_index}'
+                FROM private.note_topic_quiz_answer_keys
+                WHERE topic_id = v_topic AND quiz_type = 'remedial') <> '1' THEN
+              RAISE EXCEPTION 'Remedial answer key was not moved to the private schema';
+            END IF;
+          END
+          $$;
+          SQL
