@@ -173,7 +173,7 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
             if not isinstance(max_results, int) or isinstance(max_results, bool) or not 1 <= max_results <= 8:
                 raise ValueError("research.search max_results must be between 1 and 8")
             response = await research_client.search(
-                query.strip(), task_id=context.task_id, providers=tuple(providers), max_results=max_results
+                query.strip(), task_id=context.task_id, parent_task_id=context.parent_task_id, providers=tuple(providers), max_results=max_results
             )
             # Keep tool output safely below BaseAgent's model-context result cap.
             return {
