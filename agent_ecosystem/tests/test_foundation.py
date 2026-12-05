@@ -297,3 +297,68 @@ def test_failure_intelligence_returns_manual_review_for_unknown_failure():
     )
 
     assert plan.actions == (RecoveryAction.MANUAL_REVIEW,)
+
+
+@pytest.mark.asyncio
+async def test_failure_intelligence_executes_bounded_same_worker_backoff_for_retry_safe_task():
+    agents = AgentRegistry()
+    calls = []
+
+    async def flaky(task):
+        calls.append("worker")
+        if len(calls) < 3:
+            raise TimeoutError("worker timed out")
+        return {"recovered": True}
+
+    agents.register(AgentRole("worker", "worker", frozenset({"text"}), frozenset(), flaky))
+    task = Task(goal="safe transient operation", input={}, retry_safe=True)
+    orchestrator = MasterOrchestrator(
+        agents, max_retries=2, max_recovery_actions=2,
+    )
+
+    result = await orchestrator.execute([WorkerAssignment("worker", task)])
+
+    assert result == [{"recovered": True}]
+    assert calls == ["worker", "worker", "worker"]
+    assert task.status == TaskStatus.COMPLETED
+    assert [item["recovery_action"] for item in task.errors] == [
+        "backoff_retry", "backoff_retry"
+    ]
+    assert all(item["recovery_budget"] == 2 for item in task.errors)
+
+
+@pytest.mark.asyncio
+async def test_failure_intelligence_enforces_recovery_budget():
+    agents = AgentRegistry()
+    calls = []
+
+    async def always_fails(task):
+        calls.append("worker")
+        raise TimeoutError("worker timed out")
+
+    agents.register(AgentRole("worker", "worker", frozenset({"text"}), frozenset(), always_fails))
+    task = Task(goal="safe transient operation", input={}, retry_safe=True)
+    report = await MasterOrchestrator(
+        agents, max_retries=5, max_recovery_actions=1,
+    ).execute([WorkerAssignment("worker", task)])
+
+    assert isinstance(report, FailureReport)
+    assert calls == ["worker", "worker"]
+    assert task.status == TaskStatus.FAILED
+    assert task.errors[-1]["recovery_action"] == "manual_review"
+    assert task.errors[-1]["recovery_budget"] == 1
+
+
+@pytest.mark.asyncio
+async def test_failure_intelligence_does_not_claim_unregistered_output_repair():
+    agents = AgentRegistry()
+
+    async def invalid_output(task):
+        raise ValueError("invalid JSON schema validation")
+
+    agents.register(AgentRole("worker", "worker", frozenset({"text"}), frozenset(), invalid_output))
+    task = Task(goal="generate JSON", input={})
+    report = await MasterOrchestrator(agents).execute([WorkerAssignment("worker", task)])
+
+    assert isinstance(report, FailureReport)
+    assert task.errors[-1]["recovery_action"] == "manual_review"
