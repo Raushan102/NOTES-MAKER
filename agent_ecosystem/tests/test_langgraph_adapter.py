@@ -33,6 +33,7 @@ def test_initial_langgraph_state_rejects_non_json_task_artifacts():
 def test_langgraph_adapter_reports_optional_dependency_when_missing(monkeypatch):
     import builtins
     from agent_ecosystem.langgraph_adapter import build_langgraph_app
+    from agent_ecosystem.checkpoints import SQLiteCheckpointStore
 
     original_import = builtins.__import__
 
@@ -48,7 +49,7 @@ def test_langgraph_adapter_reports_optional_dependency_when_missing(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_langgraph_workflow_has_separate_plan_dispatch_verify_and_recover_nodes(monkeypatch):
+async def test_langgraph_workflow_has_separate_plan_dispatch_verify_and_recover_nodes(monkeypatch, tmp_path):
     import sys
     import types
 
@@ -100,7 +101,10 @@ async def test_langgraph_workflow_has_separate_plan_dispatch_verify_and_recover_
                 PlannedSubtask("worker", "do the work", {"value": 42}, frozenset({"text"})),
             ))
 
-    graph = build_langgraph_app(MasterOrchestrator(agents), Planner())
+    graph = build_langgraph_app(
+        MasterOrchestrator(agents, checkpoint_store=SQLiteCheckpointStore(tmp_path / 'graph.sqlite3')),
+        Planner(),
+    )
     assert set(graph.nodes) == {"plan", "dispatch", "verify", "recover"}
 
     state = initial_graph_state(Task("test graph", {}))
@@ -112,3 +116,53 @@ async def test_langgraph_workflow_has_separate_plan_dispatch_verify_and_recover_
     assert verified["verified"] is True
     assert verified["task"]["status"] == TaskStatus.COMPLETED.value
     assert verified["task"]["output"]["results"] == [{"answer": 42}]
+
+
+@pytest.mark.asyncio
+async def test_real_langgraph_checkpointer_resumes_from_interrupted_dispatch(tmp_path):
+    pytest.importorskip("langgraph")
+    from langgraph.checkpoint.memory import InMemorySaver
+    from agent_ecosystem.agents import AgentRegistry, AgentRole
+    from agent_ecosystem.checkpoints import SQLiteCheckpointStore
+    from agent_ecosystem.langgraph_adapter import build_langgraph_app, initial_graph_state
+    from agent_ecosystem.orchestrator import MasterOrchestrator
+    from agent_ecosystem.planning import ExecutionPlan, PlannedSubtask
+
+    agents = AgentRegistry()
+    calls = []
+
+    async def worker(task):
+        calls.append(task.goal)
+        return {"done": task.goal}
+
+    agents.register(AgentRole("worker", "worker", frozenset({"text"}), frozenset(), worker))
+
+    class Planner:
+        async def plan(self, _task):
+            return ExecutionPlan("one child", (
+                PlannedSubtask("worker", "checkpointed child", {}, frozenset({"text"})),
+            ))
+
+    checkpointer = InMemorySaver()
+    graph = build_langgraph_app(
+        MasterOrchestrator(
+            agents,
+            checkpoint_store=SQLiteCheckpointStore(tmp_path / "runtime.sqlite3"),
+        ),
+        Planner(),
+        checkpointer=checkpointer,
+        interrupt_before=["dispatch"],
+    )
+    config = {"configurable": {"thread_id": "graph-resume-thread"}}
+    paused = await graph.ainvoke(
+        initial_graph_state(Task("graph resume task", {}, retry_safe=True)),
+        config=config,
+    )
+    assert paused["verified"] is False
+    assert calls == []
+
+    resumed = await graph.ainvoke(None, config=config)
+
+    assert resumed["verified"] is True
+    assert resumed["task"]["status"] == TaskStatus.COMPLETED.value
+    assert calls == ["checkpointed child"]
