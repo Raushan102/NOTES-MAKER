@@ -91,17 +91,18 @@ class CrossrefSearchProvider:
             if not isinstance(doi, str) or not _DOI.fullmatch(doi.strip()):
                 continue
             doi = doi.strip()
+            landing_url = item.get("URL")
+            candidate_url = landing_url if isinstance(landing_url, str) and landing_url.startswith("https://") else f"https://doi.org/{doi}"
             try:
-                doi_url = canonicalize_source_url(f"https://doi.org/{doi}")
+                doi_url = canonicalize_source_url(candidate_url)
             except ResearchPolicyDenied:
                 continue
+            result_host = (urlsplit(doi_url).hostname or "").lower()
             if request.domains and not any(
-                "doi.org" == domain.lower().lstrip(".")
-                or "doi.org".endswith("." + domain.lower().lstrip("."))
+                result_host == domain.lower().lstrip(".")
+                or result_host.endswith("." + domain.lower().lstrip("."))
                 for domain in request.domains
             ):
-                # Crossref's API does not provide a uniform publisher-host field.
-                # Avoid guessing the publisher's landing-page host from metadata.
                 continue
             titles = item.get("title")
             title = titles[0].strip() if isinstance(titles, list) and titles and isinstance(titles[0], str) else ""
