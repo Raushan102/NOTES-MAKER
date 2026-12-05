@@ -47,3 +47,22 @@ class NoteQuizAttemptOut(BaseModel):
     answers: dict[str, int]
     results: list[NoteQuizQuestionResult]
     created_at: datetime
+
+
+class NoteRemedialQuizAttemptCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answers: dict[str, int] = Field(min_length=1, max_length=20)
+    idempotency_key: UUID | None = None
+
+    @field_validator("answers")
+    @classmethod
+    def validate_answers(cls, value: dict[str, int]) -> dict[str, int]:
+        normalized: dict[str, int] = {}
+        for key, selected in value.items():
+            if not key.isdigit() or (len(key) > 1 and key.startswith("0")):
+                raise ValueError("Answer keys must be zero-based question indexes.")
+            if isinstance(selected, bool) or selected not in range(4):
+                raise ValueError("Selected option indexes must be between 0 and 3.")
+            normalized[str(int(key))] = selected
+        return normalized
