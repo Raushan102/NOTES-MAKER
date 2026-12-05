@@ -758,10 +758,15 @@ The response includes a job ID. Follow its status and replayable progress events
 - `GET /api/notes/{note_id}/generation-jobs/{job_id}/events`
 
 If content already exists, generation returns the existing revision instead of
-replacing it. Send `{"force": true}` to create a new revision. A failed
-regeneration leaves the previous content revision intact. If the syllabus or
-topic changes while generation is running, the result is rejected rather than
-saved against the wrong syllabus version.
+replacing it. Send `{"force": true}` to create a new revision. Repeating the
+request while a job is active returns that same job ID, so a lost HTTP response
+does not create a second job. A failed regeneration leaves the previous content
+revision intact. If the syllabus or topic changes while generation is running,
+the result is rejected rather than saved against the wrong syllabus version.
+
+Queued jobs are resumed when the backend starts. An in-flight job that has not
+updated its progress for ten minutes is treated as interrupted and marked
+failed, so the topic can be retried without losing earlier content.
 
 ### Reading progress
 
