@@ -314,3 +314,58 @@ async def test_resume_heartbeat_keeps_long_running_lease_alive(tmp_path):
     assert result == [{"ok": True}]
     assert calls == [child.task_id]
     assert store.acquire_resume_lease(parent.task_id, lease_seconds=1) is not None
+
+
+@pytest.mark.asyncio
+async def test_crash_after_first_child_completion_resumes_only_interrupted_retry_safe_child(tmp_path):
+    import asyncio
+    from agent_ecosystem.planning import ExecutionPlan, PlannedSubtask
+
+    store = SQLiteCheckpointStore(tmp_path / "tasks.sqlite3")
+    agents = AgentRegistry()
+    calls = []
+    second_started = asyncio.Event()
+
+    async def worker(task):
+        calls.append(task.goal)
+        if task.goal == "second child" and calls.count("second child") == 1:
+            second_started.set()
+            await asyncio.Event().wait()
+        return {"done": task.goal}
+
+    agents.register(AgentRole("worker", "worker", frozenset({"text"}), frozenset(), worker))
+
+    class TwoChildPlanner:
+        async def plan(self, task):
+            return ExecutionPlan(
+                summary="two child crash-recovery plan",
+                subtasks=(
+                    PlannedSubtask("worker", "first child", {}, frozenset({"text"}), retry_safe=True),
+                    PlannedSubtask("worker", "second child", {}, frozenset({"text"}), retry_safe=True),
+                ),
+            )
+
+    root = Task("parent task", {})
+    orchestrator = MasterOrchestrator(
+        agents, max_workers=1, checkpoint_store=store,
+        resume_lease_seconds=2, resume_heartbeat_seconds=0.25,
+    )
+    running = asyncio.create_task(orchestrator.execute_task(root, TwoChildPlanner()))
+    await asyncio.wait_for(second_started.wait(), timeout=2)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+
+    parent_checkpoint = store.load(root.task_id)
+    assert parent_checkpoint is not None
+    first_id, second_id = parent_checkpoint.output["subtask_ids"]
+    first_checkpoint = store.load(first_id)
+    second_checkpoint = store.load(second_id)
+    assert first_checkpoint is not None and first_checkpoint.status == TaskStatus.COMPLETED
+    assert second_checkpoint is not None and second_checkpoint.status == TaskStatus.RUNNING
+
+    resumed = await orchestrator.resume_task(root.task_id)
+
+    assert resumed == [{"done": "first child"}, {"done": "second child"}]
+    assert calls == ["first child", "second child", "second child"]
+    assert store.load(root.task_id).status == TaskStatus.COMPLETED
