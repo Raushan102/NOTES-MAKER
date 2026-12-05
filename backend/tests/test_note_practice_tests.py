@@ -145,10 +145,15 @@ def test_multi_topic_practice_test_hides_keys_then_grades_and_updates_topics(
     assert repeated_submit.json()["results"] == result["results"]
     assert repeated_submit.json()["performance"] == result["performance"]
 
+    history = client.get(f"/api/notes/{note_id}/practice-tests")
+    assert history.status_code == 200
+    assert [item["id"] for item in history.json()] == [test["id"]]
+
     authenticate(USER_B)
     assert client.get(
         f"/api/notes/{note_id}/practice-tests/{test['id']}"
     ).status_code == 404
+    assert client.get(f"/api/notes/{note_id}/practice-tests").status_code == 404
 
 
 def test_practice_test_rejects_topics_from_another_note(client, monkeypatch):
