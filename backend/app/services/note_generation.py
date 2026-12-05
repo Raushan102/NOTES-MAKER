@@ -97,7 +97,7 @@ def _question_check_message(context: dict[str, Any], questions: QuestionSet) -> 
 
 
 def _review_message(
-    context: dict[str, Any], notes: Notes, questions: QuestionSet
+    context: dict[str, Any], notes: NoteGenerationNotes, questions: QuestionSet
 ) -> str:
     payload = {
         "subject_context": context,
@@ -121,8 +121,6 @@ async def generate_topic_content(
 
     message = _context_message(context)
     progress("Writing study notes", 15)
-    models: dict[str, str] = {}
-
     notes_used: dict[str, str] = {}
     quiz_used: dict[str, str] = {}
     review_used: dict[str, str] = {}
