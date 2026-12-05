@@ -125,6 +125,7 @@ def test_sqlite_registry_migrates_schema_v1_to_v2(tmp_path):
     path = tmp_path / "legacy.sqlite3"
     registry = SQLiteResearchSourceRegistry(path)
     with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE evidence_task_links")
         db.execute(
             "UPDATE evidence_meta SET value='1' WHERE key='schema_version'"
         )
