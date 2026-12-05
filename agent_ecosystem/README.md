@@ -238,3 +238,6 @@ The example TOML now includes a separate `master` logical model role. The vendor
 ### Independent output verification
 
 The default runtime also registers a separate `verifier` role. After master synthesis, it checks the proposed structured result against the original task, worker evidence, and output contract. If rejected, the master receives the verifier's issue list and may revise within the configured `max_verification_rounds` budget. If the verifier still rejects the result, the root task fails with diagnostics rather than silently accepting weak output. The verifier and master use independently configurable logical model roles; the platform enforces the revision budget.
+
+
+The example `config/research.example.toml` selects the registered provider order and sets search timeout/concurrency. Copy it to a private `research.toml` and load it with `SearchRoutingConfig.from_toml(path).build(registry)`. The config selects trusted registered providers; it cannot import Python modules or construct arbitrary network clients.
