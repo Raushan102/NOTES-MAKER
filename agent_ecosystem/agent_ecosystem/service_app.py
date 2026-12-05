@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .checkpoints import SQLiteCheckpointStore
 from .integrations.notes_maker_api import (
@@ -99,9 +99,75 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
 
 
 class GenerateTopicRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     job_id: int = Field(gt=0)
     additional_instructions: str = Field(default="", max_length=8000)
     expected_content_version: int = Field(ge=0)
+
+
+class _RequestBodyTooLarge(Exception):
+    pass
+
+
+class RequestBodyLimitMiddleware:
+    """Bound service request bodies even when Content-Length is omitted."""
+
+    def __init__(self, app, max_bytes: int = 64 * 1024) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = {key.lower(): value for key, value in scope.get("headers", [])}
+        declared = headers.get(b"content-length")
+        if declared is not None:
+            try:
+                if int(declared) > self.max_bytes:
+                    await self._reject(send)
+                    return
+            except ValueError:
+                await self._reject(send)
+                return
+
+        received = 0
+        response_started = False
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message.get("type") == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise _RequestBodyTooLarge
+            return message
+
+        async def tracked_send(message):
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except _RequestBodyTooLarge:
+            if not response_started:
+                await self._reject(send)
+
+    @staticmethod
+    async def _reject(send):
+        body = b'{"detail":"Request body exceeds the private service limit"}'
+        await send({
+            "type": "http.response.start",
+            "status": 413,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body})
 
 
 def create_app(
@@ -125,6 +191,8 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+
+    app.add_middleware(RequestBodyLimitMiddleware, max_bytes=64 * 1024)
 
     @app.get("/health")
     async def health():
