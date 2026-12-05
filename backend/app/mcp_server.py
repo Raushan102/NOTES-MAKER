@@ -18,7 +18,6 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
-from app.db import SessionLocal
 from app.models import UserNote, utcnow
 from app.note_models import (
     NoteDostEditProposal,
