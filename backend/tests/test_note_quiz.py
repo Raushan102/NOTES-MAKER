@@ -156,3 +156,64 @@ def test_idempotency_key_cannot_be_reused_for_different_answers(quiz_client, mon
         json={"answers": {"0": 1}, "idempotency_key": key},
     )
     assert conflict.status_code == 409
+
+
+def test_topic_performance_is_revision_scoped_and_owner_private(quiz_client, monkeypatch):
+    authenticate(USER_A)
+    note_id, topic_id = _create_quiz_topic(quiz_client, monkeypatch)
+
+    weak = quiz_client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/quiz/attempts",
+        json={"answers": {"0": 0, "1": 1, "2": 3}},
+    )
+    assert weak.status_code == 201, weak.text
+    assert weak.json()["performance"]["answers"] == 3
+    assert weak.json()["performance"]["is_weak"] is True
+    assert weak.json()["performance"]["score"] == 0.0
+
+    current = quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/performance"
+    )
+    assert current.status_code == 200
+    assert len(current.json()["performance"]) == 1
+    assert current.json()["performance"][0]["content_version"] == 1
+    assert current.json()["performance"][0]["is_weak"] is True
+
+    replacement = quiz_client.put(
+        f"/api/notes/{note_id}/topics/{topic_id}/content",
+        json={
+            "expected_version": 1,
+            "content": {
+                "notes": {"title": "Fractions updated", "sections": [], "key_points": []},
+                "questions": {"questions": [
+                    {
+                        "stem": f"Updated question {i}",
+                        "options": [{"text": f"New choice {j}", "misunderstanding": None if j == 2 else "Wrong idea"} for j in range(4)],
+                        "correct_index": 2,
+                        "explanation": "Choice 2 is correct.",
+                        "difficulty": "easy",
+                    }
+                    for i in range(3)
+                ]},
+            },
+        },
+    )
+    assert replacement.status_code == 200, replacement.text
+    mastered = quiz_client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/quiz/attempts",
+        json={"answers": {"0": 2, "1": 2, "2": 2}},
+    )
+    assert mastered.status_code == 201, mastered.text
+    assert mastered.json()["content_version"] == 2
+    assert mastered.json()["performance"]["score"] == 1.0
+    assert mastered.json()["performance"]["is_weak"] is False
+
+    history = quiz_client.get(f"/api/notes/{note_id}/performance")
+    assert history.status_code == 200
+    rows = history.json()["topics"]
+    assert [row["content_version"] for row in rows] == [1, 2]
+    assert rows[0]["is_weak"] is True
+    assert rows[1]["score"] == 1.0
+
+    authenticate(USER_B)
+    assert quiz_client.get(f"/api/notes/{note_id}/performance").status_code == 404
