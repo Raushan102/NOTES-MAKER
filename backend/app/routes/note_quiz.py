@@ -273,6 +273,40 @@ def submit_note_topic_quiz(
     return _attempt_with_performance(db, row)
 
 
+@router.get("/{note_id}/topics/{topic_id}/quiz/attempts")
+def list_note_topic_quiz_attempts(
+    note_id: int,
+    topic_id: int,
+    content_version: int | None = None,
+    limit: int = 20,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> list[dict[str, Any]]:
+    """List this owner's saved quiz attempts, optionally for one content revision."""
+    _owned_note(db, note_id, user["id"])
+    topic = db.scalar(select(NoteTopic.id).where(
+        NoteTopic.id == topic_id, NoteTopic.note_id == note_id
+    ))
+    if topic is None:
+        raise HTTPException(status_code=404, detail="Topic not found.")
+    if content_version is not None and content_version < 1:
+        raise HTTPException(status_code=400, detail="content_version must be positive.")
+    if limit < 1 or limit > 100:
+        raise HTTPException(status_code=400, detail="Limit must be between 1 and 100.")
+    query = select(NoteQuizAttempt).where(
+        NoteQuizAttempt.owner_id == user["id"],
+        NoteQuizAttempt.note_id == note_id,
+        NoteQuizAttempt.topic_id == topic_id,
+    )
+    if content_version is not None:
+        query = query.where(NoteQuizAttempt.content_version == content_version)
+    rows = db.scalars(
+        query.order_by(NoteQuizAttempt.created_at.desc(), NoteQuizAttempt.id.desc())
+        .limit(limit)
+    ).all()
+    return [_attempt_with_performance(db, row) for row in rows]
+
+
 @router.get("/{note_id}/topics/{topic_id}/quiz/attempts/{attempt_id}")
 def get_note_topic_quiz_attempt(
     note_id: int,
