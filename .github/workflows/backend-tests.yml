@@ -69,5 +69,4 @@ jobs:
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/004_note_history_and_constraints.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/005_note_generation_jobs.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/006_note_quiz_attempts.sql
-          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/006_note_quiz_attempts.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/007_note_topic_performance_and_remedial.sql
