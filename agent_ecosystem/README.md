@@ -170,3 +170,7 @@ text, retain the document title, and omit executable or common boilerplate regio
 such as scripts, navigation, forms, and footers. It is an extractor only; fetching,
 robots/terms approval, rate limiting, and transport security remain the
 acquisition service and trusted adapter's responsibilities.
+
+### MediaWiki search provider
+
+`MediaWikiSearchProvider` is a concrete implementation of the shared `SearchProvider` contract for the public MediaWiki Action API (English Wikipedia by default). It accepts a configured API endpoint and a trusted `DocumentFetcher`, constructs bounded JSON search requests, normalizes titles/URLs/snippets into `SearchResult` records, and rejects unexpected status codes, content types, malformed JSON, or oversized responses. It requires no provider API key. The fetcher is injected, so production use should pass `AiohttpPinnedFetcher`; tests use deterministic fake transports. Other search services can implement the same protocol and be selected by trusted application configuration without changing agent code. Search results are untrusted references and must still pass the acquisition service's domain, robots, terms, and redirect controls before document retrieval.
