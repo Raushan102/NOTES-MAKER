@@ -8,7 +8,7 @@ from typing import Any, Sequence
 
 from .agents import AgentRegistry, AgentRole
 from .checkpoints import CheckpointStore
-from .recovery import FailureAttempt, FailureKind, FailureReport, classify_failure, safe_error_message
+from .recovery import (FailureAttempt, FailureIntelligenceEngine, FailureKind, FailureReport, RecoveryAction, classify_failure, safe_error_message)
 from .tasks import Task, TaskStatus
 
 
@@ -36,6 +36,7 @@ class MasterOrchestrator:
         checkpoint_store: CheckpointStore | None = None,
         resume_lease_seconds: int = 300,
         resume_heartbeat_seconds: float | None = None,
+        max_recovery_actions: int | None = None,
     ) -> None:
         if max_workers < 1:
             raise ValueError("max_workers must be at least 1")
@@ -48,6 +49,11 @@ class MasterOrchestrator:
         heartbeat = resume_heartbeat_seconds if resume_heartbeat_seconds is not None else resume_lease_seconds / 3
         if heartbeat <= 0 or heartbeat >= resume_lease_seconds:
             raise ValueError("resume_heartbeat_seconds must be positive and shorter than the lease")
+        recovery_budget = max_retries if max_recovery_actions is None else max_recovery_actions
+        if recovery_budget < 0:
+            raise ValueError("max_recovery_actions cannot be negative")
+        self.max_recovery_actions = recovery_budget
+        self.failure_intelligence = FailureIntelligenceEngine()
         self.agents = agents
         self.max_workers = max_workers
         self.max_retries = max_retries
@@ -247,8 +253,10 @@ class MasterOrchestrator:
         current_role = assignment.role
         failures: list[FailureAttempt] = []
         tried_roles: set[str] = set()
+        recovery_actions_used = 0
+        attempt_number = 0
 
-        for attempt_number in range(self.max_retries + 1):
+        while True:
             role = self.agents.get(current_role)
             if not self._supports(role, task):
                 task.status = TaskStatus.FAILED
@@ -274,46 +282,74 @@ class MasterOrchestrator:
                 return result, failures
             except Exception as exc:
                 kind = classify_failure(exc)
+                replacements = [
+                    name for name in self._replacement_roles(task, current_role)
+                    if name not in tried_roles
+                ]
+                recovery_plan = self.failure_intelligence.plan(
+                    task,
+                    exc,
+                    compatible_alternate_worker=bool(replacements),
+                )
+                proposed = recovery_plan.actions[0]
+                action = proposed
+                can_recover = recovery_actions_used < self.max_recovery_actions
+
+                # A recovery plan is advisory. Enforce the execution budget and
+                # re-check task safety/capabilities at the point of dispatch.
+                if not can_recover:
+                    action = RecoveryAction.MANUAL_REVIEW
+                elif proposed == RecoveryAction.REASSIGN_WORKER:
+                    if not task.retry_safe or not replacements:
+                        action = RecoveryAction.MANUAL_REVIEW
+                    else:
+                        next_role = replacements[0]
+                elif proposed == RecoveryAction.BACKOFF_RETRY:
+                    if not task.retry_safe:
+                        action = RecoveryAction.MANUAL_REVIEW
+                else:
+                    # Chunking, repair, alternate-tool execution and model routing
+                    # require registered recovery handlers or provider-router
+                    # integration. Never pretend that a recommendation ran.
+                    action = RecoveryAction.MANUAL_REVIEW
+
                 failures.append(FailureAttempt(
                     component=current_role,
                     kind=kind,
                     message=safe_error_message(exc),
-                    recovery_action=self._suggest_recovery(kind),
-                    recoverable=kind in self._TRANSIENT_FAILURES,
+                    recovery_action=action.value,
+                    recoverable=action in {
+                        RecoveryAction.REASSIGN_WORKER,
+                        RecoveryAction.BACKOFF_RETRY,
+                    },
                 ))
                 task.errors.append({
                     "component": current_role,
                     "kind": kind.value,
                     "message": safe_error_message(exc),
-                    "recovery_action": self._suggest_recovery(kind),
+                    "recovery_action": action.value,
+                    "recovery_rationale": recovery_plan.rationale,
+                    "recovery_attempt": recovery_actions_used + 1 if action != RecoveryAction.MANUAL_REVIEW else recovery_actions_used,
+                    "recovery_budget": self.max_recovery_actions,
+                    "selected_alternate_tool": recovery_plan.selected_tool,
                 })
                 self._checkpoint(task)
 
-                replacements = [
-                    name for name in self._replacement_roles(task, current_role)
-                    if name not in tried_roles
-                ]
-                # Retrying a handler may repeat side effects. Require an explicit
-                # idempotency declaration and a distinct compatible replacement.
-                if (
-                    not task.retry_safe
-                    or kind not in self._TRANSIENT_FAILURES
-                    or attempt_number >= self.max_retries
-                    or not replacements
-                ):
+                if action == RecoveryAction.MANUAL_REVIEW:
                     task.status = TaskStatus.FAILED
                     self._checkpoint(task)
                     raise
 
+                recovery_actions_used += 1
                 if self.retry_backoff_seconds:
-                    await asyncio.sleep(self.retry_backoff_seconds * (2 ** attempt_number))
-
-                # Reassignment is only useful when a distinct compatible role
-                # exists. Do not repeat the same worker merely to consume retries.
-                current_role = replacements[0]
-
-        task.status = TaskStatus.FAILED
-        raise RuntimeError("Worker recovery exhausted without a result")
+                    await asyncio.sleep(
+                        self.retry_backoff_seconds * (2 ** max(0, attempt_number))
+                    )
+                attempt_number += 1
+                if action == RecoveryAction.REASSIGN_WORKER:
+                    current_role = next_role
+                # BACKOFF_RETRY deliberately retries the same trusted role;
+                # it is permitted only for explicitly retry-safe tasks.
 
     async def execute(self, assignments: Sequence[WorkerAssignment]) -> list[Any] | FailureReport:
         results: list[Any] = [None] * len(assignments)
