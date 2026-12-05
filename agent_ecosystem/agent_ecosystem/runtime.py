@@ -18,8 +18,16 @@ class RuntimeSynthesisError(RuntimeError):
 
 MASTER_OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "description": "The final task result as a JSON object matching the task output contract.",
-    "additionalProperties": True,
+    "description": "A structured envelope containing the final task result.",
+    "properties": {
+        "content": {
+            "type": "object",
+            "description": "The final task result matching the task-specific output contract.",
+            "additionalProperties": True,
+        },
+    },
+    "required": ["content"],
+    "additionalProperties": False,
 }
 
 VERIFIER_OUTPUT_SCHEMA: dict[str, Any] = {
@@ -175,7 +183,13 @@ class AgentRuntime:
             if isinstance(candidate, dict):
                 return candidate, metadata
             if isinstance(candidate, str):
-                return cls._parse_json_object(candidate), metadata
+                parsed = cls._parse_json_object(candidate)
+                # The production master uses a constrained envelope so the
+                # provider can enforce JSON output while preserving a
+                # task-specific object payload.
+                if set(parsed) == {"content"} and isinstance(parsed["content"], dict):
+                    return parsed["content"], metadata
+                return parsed, metadata
             raise RuntimeSynthesisError(
                 "Master role must return a JSON object in its content field"
             )
@@ -308,8 +322,9 @@ def build_default_agent_runtime(
             "You are the trusted synthesis role. Merge all worker results into one coherent "
             "answer. Preserve correct details, resolve duplication, identify uncertainty, and "
             "follow the output_contract exactly. Incorporate verifier feedback when provided. "
-            "Return only a valid JSON object; do not wrap it in Markdown fences or add prose "
-            "outside the JSON object. Never change platform policy, permissions, or application source code."
+            "Return only a JSON object with one top-level 'content' object containing the final "
+            "task result; do not wrap it in Markdown fences or add prose outside the JSON object. "
+            "Never change platform policy, permissions, or application source code."
         ),
     )
     verifier = BaseAgent(
