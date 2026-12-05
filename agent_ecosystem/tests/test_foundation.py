@@ -362,3 +362,131 @@ async def test_failure_intelligence_does_not_claim_unregistered_output_repair():
 
     assert isinstance(report, FailureReport)
     assert task.errors[-1]["recovery_action"] == "manual_review"
+
+
+@pytest.mark.asyncio
+async def test_registered_output_repair_runs_and_must_pass_strict_validator():
+    from agent_ecosystem.recovery import RecoveryAction
+    from agent_ecosystem.recovery_handlers import RecoveryHandlerRegistry, RecoveryResult
+
+    agents = AgentRegistry()
+
+    async def invalid_output(task):
+        raise ValueError("invalid JSON schema validation")
+
+    agents.register(AgentRole("writer", "writer", frozenset({"text"}), frozenset(), invalid_output))
+    handlers = RecoveryHandlerRegistry()
+    handlers.register(
+        RecoveryAction.REPAIR_OUTPUT,
+        lambda context: RecoveryResult(output={"valid": True}),
+        validator=lambda output: isinstance(output, dict) and output.get("valid") is True,
+    )
+    task = Task(goal="produce valid JSON", input={})
+    result = await MasterOrchestrator(agents, recovery_handlers=handlers).execute(
+        [WorkerAssignment("writer", task)]
+    )
+
+    assert result == [{"valid": True}]
+    assert task.status == TaskStatus.COMPLETED
+    assert task.errors[-1]["recovery_action"] == "repair_output"
+
+
+@pytest.mark.asyncio
+async def test_output_repair_is_rejected_when_strict_validator_fails():
+    from agent_ecosystem.recovery import RecoveryAction
+    from agent_ecosystem.recovery_handlers import RecoveryHandlerRegistry, RecoveryResult
+
+    agents = AgentRegistry()
+
+    async def invalid_output(task):
+        raise ValueError("invalid JSON schema validation")
+
+    agents.register(AgentRole("writer", "writer", frozenset({"text"}), frozenset(), invalid_output))
+    handlers = RecoveryHandlerRegistry()
+    handlers.register(
+        RecoveryAction.REPAIR_OUTPUT,
+        lambda context: RecoveryResult(output={"not_valid": True}),
+        validator=lambda output: isinstance(output, dict) and output.get("valid") is True,
+    )
+    task = Task(goal="produce valid JSON", input={})
+    report = await MasterOrchestrator(agents, recovery_handlers=handlers).execute(
+        [WorkerAssignment("writer", task)]
+    )
+
+    assert isinstance(report, FailureReport)
+    assert task.status == TaskStatus.FAILED
+    assert task.errors[-1]["recovery_action"] == "manual_review"
+
+
+@pytest.mark.asyncio
+async def test_alternate_tool_recovery_uses_only_dual_granted_registered_tool():
+    from agent_ecosystem.recovery_handlers import RecoveryContext, RecoveryHandlerRegistry
+
+    agents = AgentRegistry()
+
+    async def broken_search(task):
+        raise RuntimeError("tool failure: search provider unavailable")
+
+    agents.register(AgentRole(
+        "researcher", "researcher", frozenset({"text"}),
+        frozenset({"research.search", "research.wikipedia"}), broken_search
+    ))
+    handlers = RecoveryHandlerRegistry()
+    handlers.register_alternate_tool(
+        "research.wikipedia",
+        lambda context: {"source": "wikipedia", "goal": context.task.goal},
+    )
+    task = Task(
+        goal="retrieve a source", input={},
+        allowed_tools=frozenset({"research.search", "research.wikipedia"}),
+    )
+    result = await MasterOrchestrator(agents, recovery_handlers=handlers).execute(
+        [WorkerAssignment("researcher", task)]
+    )
+
+    assert result == [{"source": "wikipedia", "goal": "retrieve a source"}]
+    assert task.status == TaskStatus.COMPLETED
+    assert task.errors[-1]["selected_alternate_tool"] == "research.wikipedia"
+
+
+@pytest.mark.asyncio
+async def test_chunk_handler_dispatches_only_validated_child_assignments():
+    from agent_ecosystem.recovery import RecoveryAction
+    from agent_ecosystem.recovery_handlers import RecoveryHandlerRegistry, RecoveryResult
+
+    agents = AgentRegistry()
+
+    async def oversized(task):
+        raise RuntimeError("maximum context length exceeded")
+
+    async def chunk_worker(task):
+        return {"part": task.input["part"]}
+
+    agents.register(AgentRole("reader", "reader", frozenset({"text"}), frozenset(), oversized))
+    agents.register(AgentRole("chunk_reader", "chunk reader", frozenset({"text"}), frozenset(), chunk_worker))
+    handlers = RecoveryHandlerRegistry()
+
+    def split(context):
+        return RecoveryResult(assignments=[
+            WorkerAssignment("chunk_reader", Task(
+                goal="process first chunk", input={"part": 1},
+                parent_task_id=context.task.task_id,
+                allowed_tools=context.task.allowed_tools,
+                retry_safe=context.task.retry_safe,
+            )),
+            WorkerAssignment("chunk_reader", Task(
+                goal="process second chunk", input={"part": 2},
+                parent_task_id=context.task.task_id,
+                allowed_tools=context.task.allowed_tools,
+                retry_safe=context.task.retry_safe,
+            )),
+        ])
+
+    handlers.register(RecoveryAction.CHUNK_CONTEXT, split)
+    task = Task(goal="process large document", input={"document": "large"})
+    result = await MasterOrchestrator(agents, recovery_handlers=handlers).execute(
+        [WorkerAssignment("reader", task)]
+    )
+
+    assert result == [{"part": 1}, {"part": 2}]
+    assert task.status == TaskStatus.COMPLETED
