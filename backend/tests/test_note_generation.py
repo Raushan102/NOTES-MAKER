@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from app.errors import AIValidationError
@@ -9,8 +11,7 @@ from app.services.note_generation import generate_topic_content
 from tests.fakes import FakeLLM, make_question
 
 
-@pytest.mark.asyncio
-async def test_generates_notes_and_quiz_for_the_supplied_subject(monkeypatch):
+def test_generates_notes_and_quiz_for_the_supplied_subject(monkeypatch):
     from app.llm import factory
 
     fake = FakeLLM()
@@ -40,7 +41,7 @@ async def test_generates_notes_and_quiz_for_the_supplied_subject(monkeypatch):
         "learner_level": "beginner",
         "instructions": {"style": "simple explanations with business examples"},
     }
-    content, models = await generate_topic_content(context)
+    content, models = asyncio.run(generate_topic_content(context))
 
     assert content.notes.title == "Introduction to ERP"
     assert len(content.notes.sections) == 3
@@ -60,8 +61,7 @@ async def test_generates_notes_and_quiz_for_the_supplied_subject(monkeypatch):
     assert '"language": "English"' in supplied_context
 
 
-@pytest.mark.asyncio
-async def test_rejects_quiz_that_fails_independent_answer_check(monkeypatch):
+def test_rejects_quiz_that_fails_independent_answer_check(monkeypatch):
     from app.llm import factory
 
     fake = FakeLLM()
@@ -80,9 +80,9 @@ async def test_rejects_quiz_that_fails_independent_answer_check(monkeypatch):
     monkeypatch.setattr(factory, "get_llm", lambda role, model=None: fake)
 
     with pytest.raises(AIValidationError, match="independent answer check"):
-        await generate_topic_content({
+        asyncio.run(generate_topic_content({
             "subject": "Accounting",
             "language": "English",
             "topic_title": "Basic Accounting",
             "instructions": {},
-        })
+        }))
