@@ -217,3 +217,102 @@ def test_topic_performance_is_revision_scoped_and_owner_private(quiz_client, mon
 
     authenticate(USER_B)
     assert quiz_client.get(f"/api/notes/{note_id}/performance").status_code == 404
+
+
+def test_weak_topic_generates_revision_scoped_remedial_content_without_answer_leak(
+    quiz_client, monkeypatch
+):
+    authenticate(USER_A)
+    note_id, topic_id = _create_quiz_topic(quiz_client, monkeypatch)
+    failed = quiz_client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/quiz/attempts",
+        json={"answers": {"0": 0, "1": 1, "2": 3}},
+    )
+    assert failed.status_code == 201
+    assert failed.json()["performance"]["is_weak"] is True
+
+    from app.routes import note_learning
+    from app.schemas.note_learning import (
+        NoteRemedialContent,
+        NoteRemedialReview,
+        NoteRemedialSection,
+    )
+    from app.schemas.quiz import AnswerCheckItem, AnswerCheckOutput, Question, QuestionOption
+
+    remedial_questions = [
+        Question(
+            stem=f"Check question {index}",
+            options=[
+                QuestionOption(text=f"Remedial choice {option}", misunderstanding=None if option == 2 else "A wrong idea")
+                for option in range(4)
+            ],
+            correct_index=2,
+            explanation="Choice 2 follows the corrected concept.",
+            difficulty="easy",
+        )
+        for index in range(2)
+    ]
+    generated = NoteRemedialContent(
+        title="Fractions: review the key idea",
+        sections=[
+            NoteRemedialSection(
+                purpose="misconception",
+                heading="The mistaken idea",
+                body="This explanation carefully identifies why the selected answer is incorrect.",
+                example="For example, compare one half with one third.",
+            ),
+            NoteRemedialSection(
+                purpose="counter_example",
+                heading="Try a counter-example",
+                body="A concrete counter-example helps show why the mistaken rule does not work.",
+                example="One half is larger than one third.",
+            ),
+            NoteRemedialSection(
+                purpose="correct_idea",
+                heading="Remember the correct idea",
+                body="Use the denominator and numerator carefully when comparing these values.",
+                example="Draw equal-sized shapes before comparing the fractions.",
+            ),
+        ],
+        check_questions=remedial_questions,
+    )
+    calls = []
+
+    async def fake_call(role, system, message, schema, **_kwargs):
+        calls.append((role, schema, message))
+        if schema is NoteRemedialContent:
+            return generated
+        if schema is AnswerCheckOutput:
+            return AnswerCheckOutput(answers=[
+                AnswerCheckItem(index=0, chosen_index=2),
+                AnswerCheckItem(index=1, chosen_index=2),
+            ])
+        if schema is NoteRemedialReview:
+            return NoteRemedialReview(ok=True, issues=[])
+        raise AssertionError(f"Unexpected schema: {schema}")
+
+    monkeypatch.setattr(note_learning, "call_structured", fake_call)
+    response = quiz_client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/generate?content_version=1",
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["source_content_version"] == 1
+    assert body["remedial_version"] == 1
+    assert len(body["sections"]) == 3
+    assert len(body["check_questions"]) == 2
+    assert "correct_index" not in response.text
+    assert "explanation" not in response.text
+    assert "Question 2" in calls[0][2]
+    assert "Misconception 3" in calls[0][2]
+
+    fetched = quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial?content_version=1"
+    )
+    assert fetched.status_code == 200
+    assert fetched.json()["id"] == body["id"]
+
+    authenticate(USER_B)
+    assert quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial?content_version=1"
+    ).status_code == 404
