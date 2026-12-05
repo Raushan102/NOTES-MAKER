@@ -85,11 +85,13 @@ so it can never disagree with the tracer.
 
 ## API
 
-Base URL: `http://localhost:8000/api`. The legacy syllabus, topic, quiz, chat
-and performance endpoints below still use the shared demo student and are not
-yet protected by login. Supabase authentication and private per-user JSON
-storage are documented in the Supabase section below. Interactive docs are at
-http://localhost:8000/docs.
+Base URL: `http://localhost:8000/api`. The authenticated, owner-scoped `/notes`
+APIs are the default application surface. The legacy global syllabus, topic,
+quiz, chat and performance endpoints in the table below are disabled by default
+because they use a shared demo student. Enable them only for backward-compatible
+local testing with `ENABLE_LEGACY_DEMO_API=true`. Keep
+`AUTO_LOAD_SEED=false` unless you explicitly want the old sample content.
+Interactive docs are at http://localhost:8000/docs.
 
 Errors look like `{"detail": "...", "code": "..."}`.
 
