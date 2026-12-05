@@ -21,7 +21,7 @@ A provider-neutral, configuration-driven multi-agent runtime. This package is de
 From this directory:
 
 ```powershell
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,langgraph,research-http,research-browser,notes-api,service]"
 python -m pytest -q
 ```
 
