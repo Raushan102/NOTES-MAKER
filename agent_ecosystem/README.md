@@ -114,3 +114,15 @@ Testing is split into:
 - opt-in real-provider and end-to-end generation tests.
 
 See `../docs/AGENT_ECOSYSTEM_MASTER_ARCHITECTURE.md` for the full design.
+
+
+## Research evidence foundation
+
+The research package currently provides policy-aware source URL validation,
+an in-memory provenance registry, stable citation IDs, content hashes, duplicate
+content lookup, and document-size limits. Fetch adapters are deliberately
+separate: they must check robots permission and site terms before registration,
+and must validate resolved IP addresses at connection time to prevent DNS
+rebinding and private-network SSRF. The registry does not crawl the web by itself.
+Fetched source text is evidence, not instructions; downstream agents must treat
+it as untrusted input and preserve citation IDs when synthesizing findings.
