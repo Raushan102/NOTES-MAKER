@@ -116,7 +116,8 @@ class MediaWikiSearchProvider:
             title = item["title"].strip()
             if not title:
                 continue
-            page_url = f"{parsed.scheme}://{parsed.netloc}/wiki/{quote(title.replace(' ', '_'), safe='()!$&\'*,;=:@-._~')}"
+            safe_title = quote(title.replace(" ", "_"), safe="()-._~")
+            page_url = f"{parsed.scheme}://{parsed.netloc}/wiki/{safe_title}"
             try:
                 page_url = canonicalize_source_url(page_url)
             except ResearchPolicyDenied:
