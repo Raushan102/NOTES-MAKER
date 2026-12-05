@@ -111,6 +111,7 @@ jobs:
           SQL
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/009_private_note_quiz_answer_keys.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/010_note_practice_tests.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/011_note_remedial_quiz_attempts.sql
           # Additive migrations are intentionally safe to repeat.
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/004_note_history_and_constraints.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/005_note_generation_jobs.sql
@@ -119,6 +120,7 @@ jobs:
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/008_note_scoped_dost_chat.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/009_private_note_quiz_answer_keys.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/010_note_practice_tests.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/011_note_remedial_quiz_attempts.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
           DECLARE
