@@ -106,7 +106,7 @@ class RobotsAndTermsGuardedFetcher:
         if target is None:
             raise ResearchPolicyDenied("Live smoke fetch target is not an approved provider API")
         robots = await self._robots_for(target.host, timeout_seconds=timeout_seconds)
-        if not robots.can_fetch("NOTES-MAKER-AgentEcosystem-Smoke/1.0", canonical):
+        if not robots.can_fetch("NOTES-MAKER-AgentEcosystem/1.0", canonical):
             raise LiveSmokePolicyError(f"robots.txt disallows the provider API path: {target.host}")
         return await self.transport.fetch(
             canonical, max_bytes=max_bytes, timeout_seconds=timeout_seconds
@@ -130,6 +130,8 @@ async def run_live_smoke(
     unknown = set(selected) - set(TARGETS)
     if unknown:
         raise ValueError(f"Unknown provider(s): {', '.join(sorted(unknown))}")
+    if not selected:
+        raise ValueError("Select at least one provider")
     if not query.strip():
         raise ValueError("A non-empty search query is required")
     targets = tuple(TARGETS[name] for name in selected)
