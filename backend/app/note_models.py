@@ -356,3 +356,81 @@ class NoteQuizAttempt(Base):
     total_questions: Mapped[int] = mapped_column(Integer)
     results: Mapped[list] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class NoteTopicPerformance(Base):
+    """Rolling learning metrics for one owner, topic and immutable quiz revision."""
+
+    __tablename__ = "note_topic_performance"
+    __table_args__ = (
+        UniqueConstraint(
+            "owner_id", "note_id", "topic_id", "content_version",
+            name="uq_note_topic_performance_revision",
+        ),
+        Index("ix_note_topic_performance_owner_note", "owner_id", "note_id"),
+        ForeignKeyConstraint(
+            ["note_id", "owner_id"],
+            ["user_notes.id", "user_notes.owner_id"],
+            ondelete="CASCADE",
+            name="fk_note_topic_performance_owner_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "topic_id"],
+            ["note_topics.note_id", "note_topics.id"],
+            ondelete="CASCADE",
+            name="fk_note_topic_performance_topic_same_note",
+        ),
+        CheckConstraint("content_version >= 1", name="ck_note_topic_performance_content_version"),
+        CheckConstraint("answers >= 0", name="ck_note_topic_performance_answers"),
+        CheckConstraint("score >= 0 AND score <= 1", name="ck_note_topic_performance_score"),
+    )
+
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
+    note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
+    topic_id: Mapped[int] = mapped_column(ForeignKey("note_topics.id", ondelete="CASCADE"), index=True)
+    content_version: Mapped[int] = mapped_column(Integer)
+    answers: Mapped[int] = mapped_column(Integer, default=0)
+    score: Mapped[float] = mapped_column(Float, default=0.0)
+    is_weak: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_mastered: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class NoteTopicRemedialVersion(Base):
+    """Focused remedial material, versioned separately from the original topic notes."""
+
+    __tablename__ = "note_topic_remedial_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "topic_id", "source_content_version", "version",
+            name="uq_note_topic_remedial_revision",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "owner_id"],
+            ["user_notes.id", "user_notes.owner_id"],
+            ondelete="CASCADE",
+            name="fk_note_remedial_owner_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "topic_id"],
+            ["note_topics.note_id", "note_topics.id"],
+            ondelete="CASCADE",
+            name="fk_note_remedial_topic_same_note",
+        ),
+        ForeignKeyConstraint(
+            ["topic_id", "source_content_version"],
+            ["note_topic_content_versions.topic_id", "note_topic_content_versions.version"],
+            ondelete="CASCADE",
+            name="fk_note_remedial_source_revision",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
+    note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
+    topic_id: Mapped[int] = mapped_column(ForeignKey("note_topics.id", ondelete="CASCADE"), index=True)
+    source_content_version: Mapped[int] = mapped_column(Integer)
+    version: Mapped[int] = mapped_column(Integer)
+    content: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
