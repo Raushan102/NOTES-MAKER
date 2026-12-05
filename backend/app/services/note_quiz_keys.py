@@ -74,6 +74,8 @@ def _split_questions(raw_questions: list[Any]) -> tuple[list[dict[str, Any]], li
             "explanation": question.get("explanation"),
             "misunderstandings": misunderstandings,
         })
+    if keys and len(keys) != len(sanitized):
+        raise ValueError("A quiz cannot mix keyed and already-sanitized questions.")
     return sanitized, keys
 
 
