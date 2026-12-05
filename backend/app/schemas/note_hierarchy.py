@@ -96,6 +96,8 @@ class NoteContentUpdate(BaseModel):
             raise ValueError("Topic content must contain valid JSON values.") from exc
         if len(encoded) > 100_000:
             raise ValueError("A topic content revision cannot exceed 100,000 characters.")
+        if self.change_source == "dost" and not (self.change_summary or "").strip():
+            raise ValueError("Dost topic edits must include an audit summary.")
         return self
 
 
