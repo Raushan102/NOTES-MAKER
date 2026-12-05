@@ -99,6 +99,7 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
 
 
 class GenerateTopicRequest(BaseModel):
+    job_id: int = Field(gt=0)
     additional_instructions: str = Field(default="", max_length=8000)
     expected_content_version: int = Field(ge=0)
 
@@ -152,6 +153,23 @@ def create_app(
 
         try:
             async with app.state.semaphore:
+                async def report_progress(stage: str, progress: int) -> None:
+                    api = getattr(app.state.bridge, "api", None)
+                    reporter = getattr(api, "report_generation_progress", None)
+                    if reporter is None:
+                        return
+                    try:
+                        await reporter(
+                            note_id,
+                            payload.job_id,
+                            stage=stage,
+                            progress=progress,
+                            service_token=chosen_settings.service_token,
+                        )
+                    except Exception:
+                        # Progress is best-effort; it must never abort valid generation.
+                        return
+
                 result = await asyncio.wait_for(
                     app.state.bridge.generate_topic(
                         note_id=note_id,
@@ -159,6 +177,7 @@ def create_app(
                         access_token=user_token,
                         additional_instructions=payload.additional_instructions,
                         expected_content_version=payload.expected_content_version,
+                        on_progress=report_progress,
                     ),
                     timeout=chosen_settings.task_timeout_seconds,
                 )
