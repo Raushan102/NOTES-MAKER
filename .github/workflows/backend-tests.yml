@@ -209,6 +209,7 @@ jobs:
           import app.note_models
           from app.db import get_user_db
           from app.models import UserNote
+          from app.services.note_generation_jobs import owner_session
 
           owners = (
               "11111111-1111-4111-8111-111111111111",
@@ -231,4 +232,17 @@ jobs:
                       db.commit()
               finally:
                   dependency.close()
+
+              with owner_session(owner) as worker_db:
+                  for transaction_number in range(2):
+                      role, subject = worker_db.execute(
+                          text("SELECT current_user, auth.uid()")
+                      ).one()
+                      assert role == "authenticated", role
+                      assert str(subject) == owner, (subject, owner)
+                      visible = worker_db.scalar(
+                          select(func.count(UserNote.id)).where(UserNote.owner_id == owner)
+                      )
+                      assert visible == (1 if owner == owners[0] else 0), visible
+                      worker_db.commit()
           PY
