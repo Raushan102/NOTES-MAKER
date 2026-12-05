@@ -23,6 +23,7 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
     """Durable drop-in registry with stable citation IDs and bounded storage."""
 
     SCHEMA_VERSION = 2
+    MAX_TASK_EVIDENCE_LINKS = 500
 
     def __init__(
         self,
@@ -231,10 +232,21 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
                 ).fetchone()
                 if exists is None:
                     raise KeyError(citation_id)
-                db.execute(
-                    "INSERT OR IGNORE INTO evidence_task_links(task_id,citation_id) VALUES(?,?)",
+                linked = db.execute(
+                    "SELECT 1 FROM evidence_task_links WHERE task_id=? AND citation_id=?",
                     (task_id, citation_id),
-                )
+                ).fetchone()
+                if linked is None:
+                    count = db.execute(
+                        "SELECT COUNT(*) AS n FROM evidence_task_links WHERE task_id=?",
+                        (task_id,),
+                    ).fetchone()["n"]
+                    if count >= self.MAX_TASK_EVIDENCE_LINKS:
+                        raise ValueError("Task evidence link limit has been reached")
+                    db.execute(
+                        "INSERT INTO evidence_task_links(task_id,citation_id) VALUES(?,?)",
+                        (task_id, citation_id),
+                    )
                 db.execute("COMMIT")
             except Exception:
                 db.execute("ROLLBACK")
