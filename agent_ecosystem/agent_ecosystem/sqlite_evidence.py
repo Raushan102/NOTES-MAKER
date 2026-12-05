@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from .research import (
@@ -37,12 +38,13 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
         self.busy_timeout_ms = busy_timeout_ms
         if max_sources < 1 or max_content_bytes < 1 or busy_timeout_ms < 1:
             raise ValueError("Evidence storage limits must be positive")
-        if self.db_path != ":memory:":
-            path = Path(self.db_path).expanduser()
-            if not path.is_absolute():
-                raise ValueError("Evidence database path must be absolute")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            self.db_path = str(path)
+        if self.db_path == ":memory:":
+            raise ValueError("Evidence database must use a persistent absolute path")
+        path = Path(self.db_path).expanduser()
+        if not path.is_absolute():
+            raise ValueError("Evidence database path must be absolute")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db_path = str(path)
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
@@ -57,7 +59,7 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
         return connection
 
     def _initialize(self) -> None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS evidence_meta (
@@ -99,12 +101,11 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
                 raise RuntimeError(
                     f"Unsupported evidence database schema version: {row['value']}"
                 )
-        if self.db_path != ":memory:":
-            try:
-                os.chmod(self.db_path, 0o600)
-            except OSError:
-                # Container volume permissions remain an operator responsibility.
-                pass
+        try:
+            os.chmod(self.db_path, 0o600)
+        except OSError:
+            # Container volume permissions remain an operator responsibility.
+            pass
 
     @staticmethod
     def _decode(row: sqlite3.Row) -> ResearchSource:
