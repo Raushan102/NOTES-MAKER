@@ -5,6 +5,7 @@ import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+import threading
 from typing import Any, Protocol, Sequence
 
 from .recovery import FailureKind, classify_failure
@@ -155,24 +156,61 @@ class ModelRegistry:
         return selected.preferred + (selected.fallback if self.allow_fallback else ())
 
 
+class ModelRegistryStore:
+    """Atomically reloads validated TOML when its file changes.
+
+    Keep the configuration file writable only by trusted administrators.
+    Invalid edits never replace the last known-good registry.
+    """
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self._lock = threading.RLock()
+        self._registry = ModelRegistry.from_toml(self.path)
+        self._mtime_ns = self.path.stat().st_mtime_ns
+
+    def get(self) -> ModelRegistry:
+        with self._lock:
+            current_mtime = self.path.stat().st_mtime_ns
+            if current_mtime != self._mtime_ns:
+                candidate = ModelRegistry.from_toml(self.path)
+                self._registry = candidate
+                self._mtime_ns = current_mtime
+            return self._registry
+
+    def reload(self) -> ModelRegistry:
+        with self._lock:
+            candidate = ModelRegistry.from_toml(self.path)
+            self._registry = candidate
+            self._mtime_ns = self.path.stat().st_mtime_ns
+            return self._registry
+
+
 class ModelRouter:
     """Routes by logical role/capability and falls back only for recoverable failures."""
 
     def __init__(
         self,
-        registry: ModelRegistry,
+        registry: ModelRegistry | ModelRegistryStore,
         providers: dict[str, ModelProvider],
         unavailable_providers: set[str] | None = None,
     ) -> None:
-        self.registry = registry
+        self.registry_source = registry
         self.providers = providers
         self.unavailable_providers = unavailable_providers or set()
 
+    @property
+    def registry(self) -> ModelRegistry:
+        if isinstance(self.registry_source, ModelRegistryStore):
+            return self.registry_source.get()
+        return self.registry_source
+
     def candidates(self, request: ModelRequest) -> list[tuple[ModelConfig, ModelProvider]]:
+        registry = self.registry
         candidates = []
-        for key in self.registry.candidate_keys(request.role):
-            model = self.registry.models[key]
-            provider_cfg = self.registry.providers[model.provider]
+        for key in registry.candidate_keys(request.role):
+            model = registry.models[key]
+            provider_cfg = registry.providers[model.provider]
             provider = self.providers.get(model.provider)
             if not model.enabled or not provider_cfg.enabled:
                 continue
@@ -184,7 +222,7 @@ class ModelRouter:
                 continue
             candidates.append((model, provider))
 
-        if self.registry.prefer_low_cost:
+        if registry.prefer_low_cost:
             tier_order = {"free": 0, "low": 1, "medium": 2, "high": 3, "unknown": 4}
             candidates.sort(key=lambda item: tier_order.get(item[0].cost_tier, 4))
         return candidates
