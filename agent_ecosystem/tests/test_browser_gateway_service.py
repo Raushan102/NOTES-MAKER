@@ -84,3 +84,7 @@ def test_gateway_service_bootstraps_with_explicit_domain_and_terms_policy():
     )
     app = create_browser_gateway_service(settings, fetcher=fetcher)
     assert app.title == "Private Browser Network Gateway"
+    assert any(
+        getattr(route, "path", None) == "/internal/research-search"
+        for route in app.routes
+    )
