@@ -30,6 +30,8 @@ class NotesMakerAPIConfig:
             raise ValueError("NOTES-MAKER base URL must be an absolute HTTP(S) URL")
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("NOTES-MAKER base URL cannot contain credentials, query, or fragment")
+        if parsed.path not in {"", "/"}:
+            raise ValueError("NOTES-MAKER base URL must be the API origin without a path prefix")
         if parsed.scheme != "https":
             try:
                 address = ipaddress.ip_address(parsed.hostname)
@@ -135,8 +137,8 @@ class NotesMakerAPIClient:
     ) -> dict:
         self._validate_id(note_id, "note_id")
         self._validate_id(topic_id, "topic_id")
-        if expected_version < 0:
-            raise ValueError("expected_version cannot be negative")
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer")
         if not isinstance(content, dict):
             raise TypeError("content must be a JSON object")
         if not change_summary.strip() or len(change_summary) > 500:
