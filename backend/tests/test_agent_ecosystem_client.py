@@ -15,6 +15,7 @@ def test_agent_ecosystem_client_forwards_user_and_service_credentials_only_to_pr
         seen["url"] = str(request.url)
         seen["authorization"] = request.headers.get("authorization")
         seen["service_token"] = request.headers.get("x-agent-service-token")
+        seen["body"] = request.read().decode("utf-8")
         return httpx.Response(200, json={
             "task_id": "task-1",
             "note_id": 12,
@@ -37,6 +38,7 @@ def test_agent_ecosystem_client_forwards_user_and_service_credentials_only_to_pr
         "url": "https://agents.example.test/v1/notes/12/topics/34/generate",
         "authorization": "Bearer user-jwt-never-persist",
         "service_token": "s" * 40,
+        "body": '{"expected_content_version":2}',
     }
 
 
@@ -79,5 +81,5 @@ def test_agent_ecosystem_client_rejects_incomplete_save_receipts():
     )
     with pytest.raises(AgentEcosystemError, match="incomplete save receipt"):
         asyncio.run(client.generate_topic(
-            note_id=1, topic_id=2, access_token="user-jwt"
+            note_id=1, topic_id=2, expected_content_version=0, access_token="user-jwt"
         ))
