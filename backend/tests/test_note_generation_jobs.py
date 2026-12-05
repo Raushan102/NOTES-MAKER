@@ -103,7 +103,7 @@ def test_private_note_topic_generation_saves_one_version_and_events(client, monk
     from app.routes import note_generation
     from app.services.note_generation_jobs import run_note_generation_job as run_worker
 
-    async def do_not_dispatch(*_args, **_kwargs):
+    def do_not_dispatch(*_args, **_kwargs):
         return None
 
     monkeypatch.setattr(note_generation, "schedule_note_generation_job", do_not_dispatch)
@@ -160,7 +160,7 @@ def test_generation_does_not_replace_existing_content_without_force(client, monk
     from app.routes import note_generation
     from app.services.note_generation_jobs import run_note_generation_job as run_worker
 
-    async def do_not_dispatch(*_args, **_kwargs):
+    def do_not_dispatch(*_args, **_kwargs):
         return None
 
     monkeypatch.setattr(note_generation, "schedule_note_generation_job", do_not_dispatch)
@@ -187,7 +187,7 @@ def test_force_generation_creates_a_new_revision_without_erasing_old_ones(client
     from app.routes import note_generation
     from app.services.note_generation_jobs import run_note_generation_job as run_worker
 
-    async def do_not_dispatch(*_args, **_kwargs):
+    def do_not_dispatch(*_args, **_kwargs):
         return None
 
     monkeypatch.setattr(note_generation, "schedule_note_generation_job", do_not_dispatch)
