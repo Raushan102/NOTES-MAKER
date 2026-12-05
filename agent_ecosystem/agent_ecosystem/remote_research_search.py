@@ -194,6 +194,10 @@ class RemoteResearchSearchClient:
     ) -> dict[str, Any]:
         if not isinstance(query, str) or not 2 <= len(query.strip()) <= 1000:
             raise ValueError("Search query must contain 2 to 1000 characters")
+        if not isinstance(task_id, str) or not task_id or len(task_id) > 64:
+            raise ValueError("Task ID is invalid")
+        if parent_task_id is not None and (not isinstance(parent_task_id, str) or not parent_task_id or len(parent_task_id) > 64):
+            raise ValueError("Parent task ID is invalid")
         if not 1 <= max_results <= 20:
             raise ValueError("max_results must be between 1 and 20")
         if len(providers) > 5 or len(set(providers)) != len(providers):
@@ -226,7 +230,7 @@ class RemoteResearchSearchClient:
             for key in ("citation_id", "provider", "url", "title", "snippet", "publisher"):
                 if not isinstance(item[key], str):
                     raise ValueError("Research gateway returned invalid result fields")
-            if len(item["citation_id"]) != 16 or not item["citation_id"].isalnum():
+            if len(item["citation_id"]) != 16 or any(ch not in "0123456789abcdef" for ch in item["citation_id"]):
                 raise ValueError("Research gateway returned an invalid citation ID")
             try:
                 safe_url = canonicalize_source_url(item["url"])
@@ -275,6 +279,7 @@ class RemoteResearchSearchClient:
         if len(payload["results"]) != len(citation_ids):
             raise ValueError("Research gateway returned an incomplete evidence set")
         normalized = []
+        returned_ids: set[str] = set()
         for item in payload["results"]:
             required = {
                 "citation_id", "url", "title", "publisher", "published_at",
@@ -287,14 +292,17 @@ class RemoteResearchSearchClient:
                 "content_sha256", "robots_status", "terms_status",
             )):
                 raise ValueError("Research gateway returned invalid evidence fields")
-            if item["citation_id"] not in citation_ids:
+            if item["citation_id"] not in citation_ids or item["citation_id"] in returned_ids:
                 raise ValueError("Research gateway returned evidence outside the requested set")
+            returned_ids.add(item["citation_id"])
             safe_url = canonicalize_source_url(item["url"])
             if len(item["content"]) > 3500 or not isinstance(item["metadata"], dict):
                 raise ValueError("Research gateway exceeded evidence field limits")
             normalized.append({**item, "url": safe_url, "metadata": {
                 str(k)[:80]: str(v)[:200] for k, v in list(item["metadata"].items())[:8]
             }})
+        if returned_ids != set(citation_ids):
+            raise ValueError("Research gateway returned an incomplete evidence set")
         return {"results": normalized}
 
     async def aclose(self) -> None:
