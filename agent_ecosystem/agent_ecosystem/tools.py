@@ -24,7 +24,7 @@ class ToolGrant:
 class ToolContext:
     task_id: str
     parent_task_id: str | None = None
-    role_name: str
+    role_name: str = ""
 
 
 class ToolExecutor:
