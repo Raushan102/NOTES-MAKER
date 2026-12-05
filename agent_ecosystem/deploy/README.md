@@ -158,8 +158,57 @@ NOTES-MAKER service token and browser-worker token. Leave both variables blank
 to disable search. The worker role and each generation task must both be
 granted the tool; the model cannot grant itself access.
 
-Search results are policy-filtered and registered with stable citation IDs.
-The current evidence registry is in-memory and resets when the gateway restarts;
-persisted evidence storage is not yet implemented. Results already returned to
-an active generation are carried in the worker output and can be cited by the
-master agent.
+Search results are policy-filtered and registered in a durable SQLite evidence
+registry. Citation IDs remain deterministic from the canonical source URL, so
+the same source keeps its citation ID after a gateway restart. The database
+stores source metadata, provenance, permission statuses, content, and SHA-256
+content hashes; it never stores user JWTs, service tokens, or provider secrets.
+
+### Durable evidence storage
+
+Set `RESEARCH_EVIDENCE_DB_PATH` (default
+`/var/lib/agent-ecosystem/evidence.sqlite3`) and mount a **persistent private
+volume** at `/var/lib/agent-ecosystem` in the gateway container. The gateway
+image creates this directory and grants its non-root UID 10003 ownership.
+Example Docker volume wiring:
+
+```yaml
+services:
+  browser-gateway:
+    image: notes-browser-gateway
+    env_file: browser-gateway.env
+    volumes:
+      - research_evidence:/var/lib/agent-ecosystem
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  research_evidence:
+```
+
+Keep this volume private and persistent across container replacement. SQLite
+uses WAL mode, a busy timeout, atomic writes, a schema-version marker, and
+restrictive database-file permissions where the filesystem permits. Configure
+`RESEARCH_EVIDENCE_MAX_SOURCES` and
+`RESEARCH_EVIDENCE_MAX_CONTENT_BYTES` to bound storage. The default limits
+are 100,000 sources and 5 MB of content per source. Ensure the mounted volume
+has sufficient capacity and is writable only by the gateway service identity.
+
+Back up the database using SQLite's online backup API (or stop the gateway
+cleanly before taking a filesystem snapshot). Do not copy only the main
+`.sqlite3` file while the gateway is writing: committed data may still reside
+in the WAL sidecar. Test restores periodically. Evidence retention/deletion
+should follow the deployment's source-license, privacy, and retention policies.
+
+SQLite is intended for a **single gateway instance** with a persistent volume.
+Do not mount the same SQLite database read-write into multiple gateway
+replicas or across hosts. If the research gateway needs horizontal scaling,
+replace the registry adapter with a shared transactional database such as
+PostgreSQL before adding replicas. This change deliberately keeps the registry
+behind the existing evidence interface so that storage can be changed without
+giving agents direct database access.
+
+The registry remains private to the gateway; agents receive bounded citation
+records through the authenticated search endpoint and cannot issue SQL or
+access the volume.
