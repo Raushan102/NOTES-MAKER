@@ -2,7 +2,9 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from agent_ecosystem.research import PermissionStatus, ResearchPolicy, ResearchSource, ResearchSourceRegistry\n\nfrom agent_ecosystem.remote_research_search import (
+from agent_ecosystem.research import PermissionStatus, ResearchPolicy, ResearchSource, ResearchSourceRegistry
+
+from agent_ecosystem.remote_research_search import (
     RemoteResearchSearchClient,
     create_research_search_router,
 )
