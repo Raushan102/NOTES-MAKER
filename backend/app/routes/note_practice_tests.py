@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -402,3 +402,23 @@ def submit_practice_test(
     db.commit()
     db.refresh(test)
     return _test_out(test)
+
+
+@router.get("/{note_id}/practice-tests")
+def list_practice_tests(
+    note_id: int,
+    limit: int = Query(default=20, ge=1, le=50),
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> list[dict[str, Any]]:
+    _owned_note(db, note_id, user["id"])
+    rows = db.scalars(
+        select(NotePracticeTest)
+        .where(
+            NotePracticeTest.owner_id == user["id"],
+            NotePracticeTest.note_id == note_id,
+        )
+        .order_by(NotePracticeTest.created_at.desc(), NotePracticeTest.id.desc())
+        .limit(limit)
+    ).all()
+    return [_test_out(row) for row in rows]
