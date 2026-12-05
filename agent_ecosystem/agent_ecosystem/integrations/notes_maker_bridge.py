@@ -118,6 +118,35 @@ class NotesMakerGenerationBridge:
                 "additional_instructions": additional_instructions[:8000],
                 "output_contract": {
                     "content": "JSON object matching the NOTES-MAKER topic content schema",
+                    "visual_schema": {
+                        "section_visuals": [
+                            {
+                                "type": "reference_image",
+                                "url": "direct HTTPS image URL",
+                                "source_url": "HTTPS page where the image was found",
+                                "source_title": "source page or image title",
+                                "alt_text": "accessible description",
+                                "license": "documented license or usage terms",
+                                "creator": "creator when known",
+                                "license_url": "HTTPS license details when available",
+                            },
+                            {
+                                "type": "static_svg",
+                                "svg_source": "sanitized SVG XML with a viewBox",
+                                "alt_text": "accessible description",
+                                "description": "what the diagram explains",
+                            },
+                            {
+                                "type": "animated_svg",
+                                "svg_source": "sanitized animated SVG XML with SMIL animation",
+                                "reduced_motion_svg_source": "sanitized static SVG fallback",
+                                "alt_text": "accessible description",
+                                "description": "what the animation explains",
+                            },
+                        ],
+                        "maximum_visuals_per_section": 2,
+                        "never_embed_scripts_or_external_references_in_svg": True,
+                    },
                     "must_not_include": [
                         "answer keys in public lesson content",
                         "invented syllabus sections",

@@ -19,6 +19,9 @@ class GeneratedSection(_StrictModel):
     heading: str = Field(min_length=2, max_length=120)
     body: str = Field(min_length=10, max_length=1500)
     example: str | None = Field(default=None, max_length=600)
+    # Nested visual payloads are validated again by the NOTES-MAKER API,
+    # which owns the canonical SVG allow-list and URL attribution policy.
+    visuals: list[dict[str, Any]] = Field(default_factory=list, max_length=2)
 
 
 class GeneratedNotes(_StrictModel):
