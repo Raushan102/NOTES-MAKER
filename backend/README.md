@@ -792,6 +792,7 @@ failed, so the topic can be retried without losing earlier content.
 
 - `GET /api/notes/{note_id}/topics/{topic_id}/quiz` returns question text and options only. It never returns the correct option or explanation before submission.
 - `POST /api/notes/{note_id}/topics/{topic_id}/quiz/attempts` submits answers and returns the server-calculated score, correct options, explanations and any matching misconception feedback.
+- `GET /api/notes/{note_id}/topics/{topic_id}/quiz/attempts` lists this owner's attempts; add `?content_version=2` to filter one revision.
 - `GET /api/notes/{note_id}/topics/{topic_id}/quiz/attempts/{attempt_id}` retrieves that owner's saved attempt.
 
 Submit zero-based question indexes and option indexes. Omitted questions count as unanswered. An optional UUID `idempotency_key` makes retries safe: repeating the same request returns the original attempt, while reusing the key with different answers returns HTTP 409. An optional `content_version` lets a student explicitly attempt a historical quiz revision; without it, the topic must belong to the current syllabus. Attempts are permanently tied to the exact content revision used for grading.
