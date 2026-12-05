@@ -59,7 +59,7 @@ class AgentRuntime:
             parent_task_id=parent.task_id,
             assigned_role=role.name,
             required_capabilities=frozenset({"text"}),
-            allowed_tools=frozenset(),
+            allowed_tools=frozenset(parent.allowed_tools & role.allowed_tools),
             retry_safe=False,
         )
         outcomes = await self.orchestrator.execute([
@@ -206,6 +206,7 @@ def build_default_agent_runtime(
     max_verification_rounds: int = 1,
     tool_executor: Any = None,
     worker_allowed_tools: frozenset[str] = frozenset(),
+    master_allowed_tools: frozenset[str] = frozenset(),
 ) -> AgentRuntime:
     """Build trusted worker, master and verifier roles from logical model roles.
 
@@ -237,6 +238,8 @@ def build_default_agent_runtime(
         model_role=master_model_role,
         model_router=model_router,
         model_capabilities=frozenset({"text", "structured_output"}),
+        allowed_tools=master_allowed_tools,
+        tool_executor=tool_executor if master_allowed_tools else None,
         system_instruction=(
             "You are the trusted synthesis role. Merge all worker results into one coherent "
             "answer. Preserve correct details, resolve duplication, identify uncertainty, and "
