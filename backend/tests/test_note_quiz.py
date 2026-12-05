@@ -327,9 +327,53 @@ def test_weak_topic_generates_revision_scoped_remedial_content_without_answer_le
     assert fetched.status_code == 200
     assert fetched.json()["id"] == body["id"]
 
+    submitted = quiz_client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/submit",
+        json={
+            "answers": {"0": 2, "1": 0},
+            "idempotency_key": "90a2d4c1-1f23-4b6a-8c90-123456789abc",
+        },
+    )
+    assert submitted.status_code == 201, submitted.text
+    graded = submitted.json()
+    assert graded["score"] == 1
+    assert graded["total_questions"] == 2
+    assert graded["results"][0]["correct_option_index"] == 2
+    assert graded["results"][0]["explanation"] == "Choice 2 follows the corrected concept."
+    assert graded["results"][0]["is_correct"] is True
+
+    repeated = quiz_client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/submit",
+        json={
+            "answers": {"0": 2, "1": 0},
+            "idempotency_key": "90a2d4c1-1f23-4b6a-8c90-123456789abc",
+        },
+    )
+    assert repeated.status_code == 201
+    assert repeated.json()["id"] == graded["id"]
+
+    fetched_attempt = quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/attempts/{graded['id']}"
+    )
+    assert fetched_attempt.status_code == 200
+    assert fetched_attempt.json()["results"] == graded["results"]
+
+    invalid = quiz_client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/submit",
+        json={"answers": {"2": 1}},
+    )
+    assert invalid.status_code == 400
+
     authenticate(USER_B)
     assert quiz_client.get(
         f"/api/notes/{note_id}/topics/{topic_id}/remedial?content_version=1"
+    ).status_code == 404
+    assert quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/attempts/{graded['id']}"
+    ).status_code == 404
+    assert quiz_client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/submit",
+        json={"answers": {"0": 2}},
     ).status_code == 404
 
 
