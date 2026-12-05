@@ -69,16 +69,18 @@ def safe_error_message(error: BaseException) -> str:
 
 def classify_failure(error: BaseException) -> FailureKind:
     text = str(error).lower()
-    if any(token in text for token in ("401", "403", "invalid api key", "unauthorized", "invalid credentials")):
+    if any(token in text for token in ("401", "invalid api key", "api key not valid", "unauthorized", "invalid credentials")):
         return FailureKind.INVALID_CREDENTIALS
-    if any(token in text for token in ("429", "rate limit", "quota exceeded")):
+    if isinstance(error, PermissionError) or any(token in text for token in ("permission denied", "403 forbidden", "access denied")):
+        return FailureKind.PERMISSION_DENIED
+    if any(token in text for token in ("429", "rate limit", "quota exceeded", "too many requests", "resource exhausted")):
         return FailureKind.RATE_LIMIT
     if isinstance(error, TimeoutError) or "timeout" in text or "timed out" in text:
         return FailureKind.TIMEOUT
     if any(token in text for token in ("context length", "context window", "maximum tokens")):
         return FailureKind.CONTEXT_LIMIT
-    if isinstance(error, PermissionError):
-        return FailureKind.PERMISSION_DENIED
-    if any(token in text for token in ("unavailable", "connection refused", "503")):
+    if any(token in text for token in ("invalid output", "invalid json", "schema validation", "structured output")):
+        return FailureKind.INVALID_OUTPUT
+    if any(token in text for token in ("unavailable", "connection refused", "503", "502", "service error")):
         return FailureKind.PROVIDER_UNAVAILABLE
     return FailureKind.UNKNOWN
