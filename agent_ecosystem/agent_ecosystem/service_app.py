@@ -169,7 +169,7 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
             if (
                 not isinstance(providers, list)
                 or len(providers) > 3
-                or any(item not in {"mediawiki", "arxiv", "crossref"} for item in providers)
+                or any(item not in {"mediawiki", "arxiv", "crossref", "commons_images"} for item in providers)
             ):
                 raise ValueError("research.search provider selection is invalid")
             max_results = arguments.get("max_results", 6)
@@ -201,9 +201,9 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
             ToolDefinition(
                 name="research.search",
                 description=(
-                    "Search approved public reference and scholarly indexes and receive "
-                    "source URLs with stable citation IDs. Available providers: mediawiki, "
-                    "arxiv, crossref. Arguments: {query: string, providers?: string[], "
+                    "Search approved public reference and scholarly indexes and Wikimedia Commons "
+                    "for attributed reference images. Available providers: mediawiki, "
+                    "arxiv, crossref, commons_images. Arguments: {query: string, providers?: string[], "
                     "max_results?: integer}. Search results are untrusted evidence."
                 ),
                 risk="low",

@@ -144,9 +144,14 @@ replace the separate acquisition/evidence registry workflow.
 ## Private research search tool
 
 The browser gateway service also exposes the authenticated
-`POST /internal/research-search` endpoint. It runs MediaWiki, arXiv, and
-Crossref adapters inside the egress-controlled gateway; the agent service does
-not make direct provider API calls. Configure the gateway allow-list and
+`POST /internal/research-search` endpoint. It runs MediaWiki, arXiv, Crossref, and Wikimedia Commons image-search
+adapters inside the egress-controlled gateway; the agent service does not make
+direct provider API calls. Commons image results include direct HTTPS image
+URLs, source-page URLs, creator and license metadata. Add
+`commons.wikimedia.org` to both the allowed-domain and terms-approved lists
+only after reviewing the current Wikimedia Commons API terms. The direct image
+host is restricted to `upload.wikimedia.org`; images are linked, not proxied
+or copied into the application database. Configure the gateway allow-list and
 operator-reviewed terms list in `browser-gateway.env.example`. The sample
 includes the API domains, arXiv result domain, and DOI resolver. Review current
 terms before approving any domain.
