@@ -214,7 +214,7 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
                 raise
 
     def get(self, citation_id: str) -> ResearchSource:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             row = db.execute(
                 "SELECT * FROM evidence_sources WHERE citation_id=?",
                 (citation_id,),
@@ -283,7 +283,7 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
     def find_duplicate_content(self, content: str) -> ResearchSource | None:
         import hashlib
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             row = db.execute(
                 "SELECT * FROM evidence_sources WHERE content_sha256=? LIMIT 1",
                 (digest,),
@@ -291,7 +291,7 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
         return self._decode(row) if row is not None else None
 
     def list_sources(self) -> tuple[ResearchSource, ...]:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 "SELECT * FROM evidence_sources ORDER BY retrieved_at,citation_id"
             ).fetchall()
