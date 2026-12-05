@@ -45,3 +45,70 @@ def test_langgraph_adapter_reports_optional_dependency_when_missing(monkeypatch)
 
     with pytest.raises(RuntimeError, match="optional"):
         build_langgraph_app(None, None)
+
+
+@pytest.mark.asyncio
+async def test_langgraph_workflow_has_separate_plan_dispatch_verify_and_recover_nodes(monkeypatch):
+    import sys
+    import types
+
+    from agent_ecosystem.agents import AgentRegistry, AgentRole
+    from agent_ecosystem.langgraph_adapter import build_langgraph_app
+    from agent_ecosystem.orchestrator import MasterOrchestrator
+    from agent_ecosystem.planning import ExecutionPlan, PlannedSubtask
+
+    class FakeStateGraph:
+        def __init__(self, _state_type):
+            self.nodes = {}
+            self.edges = []
+            self.conditional_edges = {}
+
+        def add_node(self, name, function):
+            self.nodes[name] = function
+
+        def add_edge(self, source, target):
+            self.edges.append((source, target))
+
+        def add_conditional_edges(self, source, condition, mapping):
+            self.conditional_edges[source] = (condition, mapping)
+
+        def compile(self, checkpointer=None):
+            self.checkpointer = checkpointer
+            return self
+
+    fake_graph_module = types.ModuleType("langgraph.graph")
+    fake_graph_module.END = "__end__"
+    fake_graph_module.START = "__start__"
+    fake_graph_module.StateGraph = FakeStateGraph
+    fake_langgraph = types.ModuleType("langgraph")
+    fake_langgraph.graph = fake_graph_module
+    monkeypatch.setitem(sys.modules, "langgraph", fake_langgraph)
+    monkeypatch.setitem(sys.modules, "langgraph.graph", fake_graph_module)
+
+    agents = AgentRegistry()
+
+    async def worker(task):
+        return {"answer": task.input["value"]}
+
+    agents.register(AgentRole(
+        "worker", "trusted worker", frozenset({"text"}), frozenset(), worker
+    ))
+
+    class Planner:
+        async def plan(self, _task):
+            return ExecutionPlan("one task", (
+                PlannedSubtask("worker", "do the work", {"value": 42}, frozenset({"text"})),
+            ))
+
+    graph = build_langgraph_app(MasterOrchestrator(agents), Planner())
+    assert set(graph.nodes) == {"plan", "dispatch", "verify", "recover"}
+
+    state = initial_graph_state(Task("test graph", {}))
+    planned = await graph.nodes["plan"](state)
+    assert len(planned["assignments"]) == 1
+    dispatched = await graph.nodes["dispatch"](planned)
+    assert dispatched["failure"] is None
+    verified = await graph.nodes["verify"](dispatched)
+    assert verified["verified"] is True
+    assert verified["task"]["status"] == TaskStatus.COMPLETED.value
+    assert verified["task"]["output"]["results"] == [{"answer": 42}]
