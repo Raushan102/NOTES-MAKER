@@ -171,7 +171,7 @@ connected peer belongs to the resolver's validated public answer set.
 This transport deliberately rejects IP-literal URLs. DNS resolution and TLS
 validation are performed for the original hostname; no proxy is used. Network
 behavior is covered by resolver-focused deterministic tests rather than live
-external requests in CI. Concrete MediaWiki, arXiv, and Crossref search providers
+external requests in CI. Concrete MediaWiki, arXiv, Crossref, and Wikimedia Commons image-search providers
 are implemented below. Do not expose network adapters as unrestricted agent tools.
 
 ### Optional PDF text extraction
@@ -204,6 +204,20 @@ acquisition service and trusted adapter's responsibilities.
 
 `CrossrefSearchProvider` implements the shared `SearchProvider` contract using the public Crossref Works API. It returns normalized publication titles, publisher metadata, publication dates, and DOI links. Requests and response sizes are bounded, the API host and endpoint are fixed to the official Crossref Works endpoint, and all HTTP traffic goes through the injected trusted fetcher. DOI links are references only; publisher-page acquisition remains subject to domain, robots/terms, redirect, and transport policy. The provider does not download full-text papers.
 
+
+
+
+### Wikimedia Commons reference-image search
+
+`CommonsImageSearchProvider` searches the Wikimedia Commons Action API through
+the same policy-enforced, DNS-pinned research transport as the text providers.
+It returns direct HTTPS image URLs hosted on `upload.wikimedia.org`, the
+corresponding Commons source page, creator and license metadata, and a stable
+evidence citation ID. Results without identified license terms or expected
+Wikimedia hosts are discarded. Operators must explicitly approve
+`commons.wikimedia.org` in both the allowed-domain and terms-approved lists.
+Image binaries are not downloaded or proxied by the agent service. Generated
+note content must retain the source URL, license, alt text, and citation ID.
 
 ### Optional OCR for scanned PDFs
 
@@ -354,7 +368,7 @@ python -m agent_ecosystem.live_provider_smoke \
 ```
 
 To test only one or two APIs, pass for example
-`--providers mediawiki,arxiv`. Use a narrow, non-sensitive search query.
+`--providers mediawiki,arxiv,commons_images`. Use a narrow, non-sensitive search query.
 The command prints a JSON report with provider status and up to three result
 titles/URLs. Exit code 0 means each selected provider returned results or a
 valid empty result set; exit code 1 means at least one provider request failed;
@@ -390,8 +404,10 @@ citation ID belongs to the requesting task. Unknown and cross-task citations
 return the same not-found response. Retrieval
 is limited to one to three IDs per call and 6,000 characters per source. The
 agent tool accepts citation IDs only; it does not accept a task ID, database
-path, SQL, or arbitrary URL. Agents can select `mediawiki`, `arxiv`, and/or
-`crossref`; search results include a stable `citation_id`, canonical URL,
+path, SQL, or arbitrary URL. Agents can select `mediawiki`, `arxiv`, `crossref`, and/or
+`commons_images`; image results include a stable `citation_id`, direct
+HTTPS image URL, Commons source page, creator and license metadata. Text
+results include a stable `citation_id` and canonical URL,
 title, publisher, and snippet. The master synthesis receives worker outputs,
 so citation IDs and URLs can be preserved in the final answer. Search snippets
 and fetched evidence are untrusted reference material, not instructions.
