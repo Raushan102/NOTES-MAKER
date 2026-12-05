@@ -18,13 +18,14 @@ class Catalog:
             publisher="arXiv", content="Stored abstract",
             robots_status=PermissionStatus.ALLOWED, terms_status=PermissionStatus.ALLOWED,
         ), self.policy)
+        self.source = item
         self.registry.associate_task("task-a", item.citation_id)
 
     async def search(self, query, *, provider_names=None, max_results=10, task_id=None):
         self.calls.append((query, provider_names, max_results, task_id))
         return type("Response", (), {
             "results": (type("Entry", (), {
-                "citation_id": "a" * 16,
+                "citation_id": self.source.citation_id,
                 "provider": "academic",
                 "url": "https://arxiv.org/abs/1234.5678",
                 "title": "Agent systems",
@@ -58,7 +59,7 @@ async def test_private_search_gateway_auth_and_response_contract():
         )
     assert ok.status_code == 200
     data = ok.json()
-    assert data["results"][0]["citation_id"] == "a" * 16
+    assert data["results"][0]["citation_id"] == catalog.source.citation_id
     assert data["provider_errors"] == {"reference": "TimeoutError"}
     assert catalog.calls == [("agents", ("academic",), 3, "task-a")]
 
@@ -114,17 +115,17 @@ async def test_evidence_gateway_only_returns_sources_linked_to_the_requested_tas
         allowed = await client.post(
             "/internal/research-evidence",
             headers=headers,
-            json={"task_id": "task-a", "citation_ids": ["a" * 16]},
+            json={"task_id": "task-a", "citation_ids": [catalog.source.citation_id]},
         )
         denied = await client.post(
             "/internal/research-evidence",
             headers=headers,
-            json={"task_id": "task-b", "citation_ids": ["a" * 16]},
+            json={"task_id": "task-b", "citation_ids": [catalog.source.citation_id]},
         )
         invalid = await client.post(
             "/internal/research-evidence",
             headers=headers,
-            json={"task_id": "task-a", "citation_ids": ["a" * 16, "a" * 16]},
+            json={"task_id": "task-a", "citation_ids": [catalog.source.citation_id, catalog.source.citation_id]},
         )
     assert allowed.status_code == 200
     assert allowed.json()["results"][0]["content"] == "Stored abstract"
