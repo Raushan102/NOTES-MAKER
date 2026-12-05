@@ -259,7 +259,7 @@ class RemoteResearchSearchClient:
             raise ValueError("Task ID is invalid")
         if not 1 <= len(citation_ids) <= 3 or len(set(citation_ids)) != len(citation_ids):
             raise ValueError("Select between one and three unique citation IDs")
-        if any(len(item) != 16 or any(ch not in "0123456789abcdef" for ch in item.lower()) for item in citation_ids):
+        if any(not isinstance(item, str) or len(item) != 16 or any(ch not in "0123456789abcdef" for ch in item.lower()) for item in citation_ids):
             raise ValueError("Citation ID is invalid")
         if self._client is None:
             self._client = httpx.AsyncClient(
