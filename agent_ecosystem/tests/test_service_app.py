@@ -40,7 +40,7 @@ async def test_private_service_requires_service_and_user_tokens():
             missing_service = await client.post(
                 "/v1/notes/1/topics/2/generate",
                 headers={"Authorization": "Bearer user-jwt"},
-                json={},
+                json={"expected_content_version": 0},
             )
             assert missing_service.status_code == 401
 
@@ -57,7 +57,10 @@ async def test_private_service_requires_service_and_user_tokens():
                     "Authorization": "Bearer user-jwt",
                     "X-Agent-Service-Token": "s" * 40,
                 },
-                json={"additional_instructions": "Use simple examples"},
+                json={
+                    "additional_instructions": "Use simple examples",
+                    "expected_content_version": 2,
+                },
             )
 
     assert response.status_code == 200
