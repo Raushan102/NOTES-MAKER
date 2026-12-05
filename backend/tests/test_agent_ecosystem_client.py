@@ -81,5 +81,5 @@ def test_agent_ecosystem_client_rejects_incomplete_save_receipts():
     )
     with pytest.raises(AgentEcosystemError, match="incomplete save receipt"):
         asyncio.run(client.generate_topic(
-            note_id=1, topic_id=2, expected_content_version=0, access_token="user-jwt"
+            job_id=3, note_id=1, topic_id=2, expected_content_version=0, access_token="user-jwt"
         ))
