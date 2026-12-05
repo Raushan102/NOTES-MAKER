@@ -28,9 +28,11 @@ class NotesMakerGenerationBridge:
         *,
         api: NotesMakerAPIClient,
         task_runner: TaskRunner,
+        allowed_tools: frozenset[str] = frozenset(),
     ) -> None:
         self.api = api
         self.task_runner = task_runner
+        self.allowed_tools = allowed_tools
 
     async def generate_topic(
         self,
@@ -123,7 +125,7 @@ class NotesMakerGenerationBridge:
                 },
             },
             required_capabilities=frozenset({"text"}),
-            allowed_tools=frozenset(),
+            allowed_tools=self.allowed_tools,
             retry_safe=False,
         )
         try:
