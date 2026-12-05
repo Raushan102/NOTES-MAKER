@@ -145,6 +145,12 @@ def test_multi_topic_practice_test_hides_keys_then_grades_and_updates_topics(
     assert repeated_submit.json()["results"] == result["results"]
     assert repeated_submit.json()["performance"] == result["performance"]
 
+    boolean_answer = client.post(
+        f"/api/notes/{note_id}/practice-tests/{test['id']}/submit",
+        json={"answers": {"0": True}},
+    )
+    assert boolean_answer.status_code == 400
+
     history = client.get(f"/api/notes/{note_id}/practice-tests")
     assert history.status_code == 200
     assert [item["id"] for item in history.json()] == [test["id"]]
@@ -161,6 +167,11 @@ def test_practice_test_rejects_topics_from_another_note(client, monkeypatch):
     note_id, topic_ids = _create_two_topic_note(client, monkeypatch)
     other = client.post("/api/notes", json={"title": "English"})
     assert other.status_code == 201
+    invalid_topic_id = client.post(
+        f"/api/notes/{other.json()['id']}/practice-tests",
+        json={"topic_ids": [True]},
+    )
+    assert invalid_topic_id.status_code == 400
     response = client.post(
         f"/api/notes/{other.json()['id']}/practice-tests",
         json={"topic_ids": [topic_ids[0]]},
