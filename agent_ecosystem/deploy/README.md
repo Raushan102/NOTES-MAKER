@@ -44,12 +44,25 @@ route. Its only allowed egress is the private browser-gateway API. The gateway
 must be the only component permitted to contact approved research hosts, and
 must itself use the pinned research transport and domain/robots/terms policy.
 
-The repository now provides the authenticated gateway API factory and remote
-worker client in `agent_ecosystem.remote_browser_gateway`. Compose the API with
-a trusted `BrowserNetworkGateway` in the gateway process, and configure the
-worker renderer with `RemoteBrowserNetworkGateway`. Use a dedicated random
-32+ character secret distinct from the NOTES-MAKER service token. For remote
-deployments, require TLS between worker and gateway.
+The repository provides a deployable gateway bootstrap at
+`agent_ecosystem.browser_gateway_service:create_browser_gateway_service`.
+Build it separately with:
+
+```sh
+docker build -f agent_ecosystem/Dockerfile.browser-gateway -t notes-browser-gateway .
+```
+
+Configure it from `browser-gateway.env.example`. It requires an explicit
+research-domain allow-list and a separate operator-maintained terms-approval
+list. The gateway checks each URL against robots.txt using the DNS-pinned
+transport; robots server/network failures fail closed. A 4xx unavailable
+robots.txt is treated as no restrictions per RFC 9309. Terms approval is a
+manual operator attestation, not an automatic legal assessment. The sample
+domains are configuration examples only; review each site's current terms
+before adding it. The worker renderer uses `RemoteBrowserNetworkGateway` and
+the dedicated worker image. Use different 32+ character secrets for the
+gateway API and worker API, distinct from the NOTES-MAKER service token.
+For remote deployments, require TLS between worker and gateway.
 
 Required network policy (illustrative; adapt to your orchestrator):
 
@@ -98,11 +111,12 @@ services:
 ```
 
 Attach the gateway to `browser_private` plus a separately controlled egress
-network. Do not attach the worker to that egress network. Apply a host or
+network. Do not attach the worker to that egress network. The gateway must use
+the `browser-gateway.env.example` settings and only approved outbound hosts. Apply a host or
 orchestrator firewall that denies all worker egress except the gateway address;
 verify this from inside the running worker with an explicit negative test
 (public DNS and direct HTTPS must fail while gateway calls succeed).
 
-The Chromium image, worker API, and network topology template are now included.
-The gateway's concrete deployment composition and platform firewall policy remain
+The gateway bootstrap, gateway image, Chromium worker image, worker API, and
+network topology template are now included. Platform firewall policy remains
 environment-specific and must be installed and tested before enabling browser rendering.
