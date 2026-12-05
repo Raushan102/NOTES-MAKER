@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -43,7 +43,6 @@ def _owned_note(db: Session, note_id: int, owner_id: str) -> UserNote:
 
 @router.post(
     "/{note_id}/topics/{topic_id}/generate",
-    response_model=NoteGenerationJobOut | dict,
     status_code=status.HTTP_202_ACCEPTED,
 )
 def generate_note_topic(
