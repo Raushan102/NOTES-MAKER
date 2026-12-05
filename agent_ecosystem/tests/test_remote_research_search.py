@@ -35,18 +35,18 @@ async def test_private_search_gateway_auth_and_response_contract():
     app.include_router(create_research_search_router(catalog, service_token="t" * 40))
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://gateway") as client:
-        denied = await client.post("/internal/research-search", json={"query": "agents"})
+        denied = await client.post("/internal/research-search", json={"query": "agents", "task_id": "task-a"})
         assert denied.status_code == 401
         invalid = await client.post(
             "/internal/research-search",
             headers={"X-Research-Gateway-Token": "t" * 40},
-            json={"query": "agents", "unexpected": True},
+            json={"query": "agents", "task_id": "task-a", "unexpected": True},
         )
         assert invalid.status_code == 422
         ok = await client.post(
             "/internal/research-search",
             headers={"X-Research-Gateway-Token": "t" * 40},
-            json={"query": "agents", "providers": ["academic"], "max_results": 3},
+            json={"query": "agents", "task_id": "task-a", "providers": ["academic"], "max_results": 3},
         )
     assert ok.status_code == 200
     data = ok.json()
@@ -72,7 +72,7 @@ async def test_remote_search_client_validates_and_bounds_results():
     remote = RemoteResearchSearchClient(
         "http://localhost:8000", service_token="t" * 40, client=client
     )
-    result = await remote.search("agent orchestration", providers=("academic",), max_results=3)
+    result = await remote.search("agent orchestration", task_id="task-a", providers=("academic",), max_results=3)
     assert result["results"][0]["provider"] == "academic"
     assert result["provider_errors"]["reference"] == "TimeoutError"
     await client.aclose()
@@ -90,5 +90,5 @@ async def test_remote_search_client_rejects_oversized_or_malformed_result():
         "http://localhost:8000", service_token="t" * 40, client=client
     )
     with pytest.raises(ValueError, match="malformed"):
-        await remote.search("agents")
+        await remote.search("agents", task_id="task-a")
     await client.aclose()
