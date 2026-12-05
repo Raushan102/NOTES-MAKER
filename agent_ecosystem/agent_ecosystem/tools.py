@@ -28,6 +28,9 @@ class ToolExecutor:
         self.registry.register(definition)
         self._handlers[definition.name] = handler
 
+    def definitions(self, names: frozenset[str]) -> tuple[ToolDefinition, ...]:
+        return tuple(self.registry.get(name) for name in sorted(names))
+
     async def invoke(
         self,
         name: str,
