@@ -1,16 +1,12 @@
 [router]
 default_role = "general"
 prefer_low_cost = true
-allow_fallback = true
+allow_fallback = false
 
 [providers.google]
 adapter = "langchain"
 model_provider = "google_genai"
 api_key_env = "GOOGLE_API_KEY"
-enabled = true
-
-[providers.backup]
-adapter = "fake"
 enabled = true
 
 [models.gemini_flash]
@@ -21,17 +17,8 @@ context_window = 1000000
 enabled = true
 cost_tier = "free"
 
-[models.demo_backup]
-provider = "backup"
-model_id = "backup-fake"
-capabilities = ["text", "reasoning", "structured_output"]
-context_window = 16000
-enabled = true
-cost_tier = "free"
-
 [roles.general]
 preferred = ["gemini_flash"]
-fallback = ["demo_backup"]
 
 [roles.planner]
 preferred = ["gemini_flash"]

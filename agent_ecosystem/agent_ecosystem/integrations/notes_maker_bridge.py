@@ -13,6 +13,7 @@ from typing import Any
 from ..recovery import FailureReport
 from ..tasks import Task
 from .notes_maker_api import NotesMakerAPIClient
+from .content_contract import validate_generated_content
 
 
 TaskRunner = Callable[[Task], Awaitable[Any]]
@@ -158,8 +159,14 @@ class NotesMakerGenerationBridge:
         content = generated.get("content")
         if not isinstance(content, dict):
             raise NotesMakerGenerationError("Agent ecosystem result must contain a content object")
+        try:
+            content = validate_generated_content(content)
+        except ValueError as exc:
+            raise NotesMakerGenerationError(
+                f"Generated content failed NOTES-MAKER validation: {exc}"
+            ) from exc
 
-        # The API performs Pydantic/domain validation, ownership checks and an
+        # The API performs ownership checks and an
         # optimistic version compare-and-swap. A 409 is surfaced, never retried
         # with a refreshed version because that could overwrite a user's edits.
         await report("Saving the verified topic revision", 97)
