@@ -121,7 +121,7 @@ def init_db() -> None:
             names = ", ".join(missing_tables)
             raise RuntimeError(
                 "The Supabase database is missing migration-managed tables: "
-                f"{names}. Apply migrations 001 through 009 before starting "
+                f"{names}. Apply migrations 001 through 010 before starting "
                 "this backend version."
             )
         with engine.connect() as connection:
