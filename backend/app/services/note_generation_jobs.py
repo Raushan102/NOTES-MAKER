@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import timedelta
 from contextlib import contextmanager
 from typing import Any, Iterator
@@ -23,6 +24,8 @@ from app.note_models import (
     NoteUnit,
 )
 from app.services.note_generation import generate_topic_content
+
+logger = logging.getLogger("app.note_generation_jobs")
 
 
 @contextmanager
@@ -349,12 +352,13 @@ async def run_note_generation_job(job_id: int, owner_id: str) -> None:
             _event(db, job, "completed", "completed", 100, "Topic content is ready.")
             db.commit()
     except Exception as exc:
+        logger.exception("private note generation job %s failed", job_id)
         try:
             _mark_failed(job_id, owner_id, exc)
         except Exception:
             # The job row remains inspectable if a transient DB failure prevents
             # recording the terminal error. Never mask the original exception.
-            pass
+            logger.exception("could not persist failure for private note generation job %s", job_id)
 
 
 def recover_interrupted_note_generation_jobs() -> int:
