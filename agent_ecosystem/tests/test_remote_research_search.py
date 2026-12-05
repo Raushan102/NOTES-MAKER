@@ -2,7 +2,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from agent_ecosystem.remote_research_search import (
+from agent_ecosystem.research import PermissionStatus, ResearchPolicy, ResearchSource, ResearchSourceRegistry\n\nfrom agent_ecosystem.remote_research_search import (
     RemoteResearchSearchClient,
     create_research_search_router,
 )
@@ -11,9 +11,17 @@ from agent_ecosystem.remote_research_search import (
 class Catalog:
     def __init__(self):
         self.calls = []
+        self.registry = ResearchSourceRegistry()
+        self.policy = ResearchPolicy(allowed_domains=frozenset({"arxiv.org"}))
+        item = self.registry.add(ResearchSource(
+            url="https://arxiv.org/abs/1234.5678", title="Agent systems",
+            publisher="arXiv", content="Stored abstract",
+            robots_status=PermissionStatus.ALLOWED, terms_status=PermissionStatus.ALLOWED,
+        ), self.policy)
+        self.registry.associate_task("task-a", item.citation_id)
 
-    async def search(self, query, *, provider_names=None, max_results=10):
-        self.calls.append((query, provider_names, max_results))
+    async def search(self, query, *, provider_names=None, max_results=10, task_id=None):
+        self.calls.append((query, provider_names, max_results, task_id))
         return type("Response", (), {
             "results": (type("Entry", (), {
                 "citation_id": "a" * 16,
@@ -52,7 +60,7 @@ async def test_private_search_gateway_auth_and_response_contract():
     data = ok.json()
     assert data["results"][0]["citation_id"] == "a" * 16
     assert data["provider_errors"] == {"reference": "TimeoutError"}
-    assert catalog.calls == [("agents", ("academic",), 3)]
+    assert catalog.calls == [("agents", ("academic",), 3, "task-a")]
 
 
 def test_search_client_rejects_unsafe_gateway_and_weak_secret():
@@ -92,3 +100,49 @@ async def test_remote_search_client_rejects_oversized_or_malformed_result():
     with pytest.raises(ValueError, match="malformed"):
         await remote.search("agents", task_id="task-a")
     await client.aclose()
+
+
+
+@pytest.mark.asyncio
+async def test_evidence_gateway_only_returns_sources_linked_to_the_requested_task():
+    catalog = Catalog()
+    app = FastAPI()
+    app.include_router(create_research_search_router(catalog, service_token="t" * 40))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://gateway") as client:
+        headers = {"X-Research-Gateway-Token": "t" * 40}
+        allowed = await client.post(
+            "/internal/research-evidence",
+            headers=headers,
+            json={"task_id": "task-a", "citation_ids": ["a" * 16]},
+        )
+        denied = await client.post(
+            "/internal/research-evidence",
+            headers=headers,
+            json={"task_id": "task-b", "citation_ids": ["a" * 16]},
+        )
+        invalid = await client.post(
+            "/internal/research-evidence",
+            headers=headers,
+            json={"task_id": "task-a", "citation_ids": ["a" * 16, "a" * 16]},
+        )
+    assert allowed.status_code == 200
+    assert allowed.json()["results"][0]["content"] == "Stored abstract"
+    assert denied.status_code == 404
+    assert invalid.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_search_gateway_persists_result_under_trusted_task_id():
+    catalog = Catalog()
+    app = FastAPI()
+    app.include_router(create_research_search_router(catalog, service_token="t" * 40))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://gateway") as client:
+        response = await client.post(
+            "/internal/research-search",
+            headers={"X-Research-Gateway-Token": "t" * 40},
+            json={"query": "agents", "task_id": "task-a"},
+        )
+    assert response.status_code == 200
+    assert catalog.calls[-1] == ("agents", None, 8, "task-a")
