@@ -242,6 +242,8 @@ async def note_generation_events(
             for event in payloads:
                 last_id = event["id"]
                 yield sse(event["status"], event)
+            if current is None:
+                return
             if current in ("completed", "failed") and not payloads:
                 return
             if current in ("completed", "failed") and payloads:
