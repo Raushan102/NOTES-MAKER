@@ -320,3 +320,39 @@ class NoteGenerationEvent(Base):
     progress: Mapped[int] = mapped_column(Integer, default=0)
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class NoteQuizAttempt(Base):
+    """A server-graded quiz submission tied to an immutable topic revision."""
+
+    __tablename__ = "note_quiz_attempts"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "idempotency_key", name="uq_note_quiz_attempt_idempotency"),
+        Index("ix_note_quiz_attempts_owner_topic", "owner_id", "note_id", "topic_id", "created_at"),
+        ForeignKeyConstraint(
+            ["note_id", "owner_id"],
+            ["user_notes.id", "user_notes.owner_id"],
+            ondelete="CASCADE",
+            name="fk_note_quiz_attempt_owner_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "topic_id"],
+            ["note_topics.note_id", "note_topics.id"],
+            ondelete="CASCADE",
+            name="fk_note_quiz_attempt_topic_same_note",
+        ),
+        CheckConstraint("score >= 0 AND score <= total_questions", name="ck_note_quiz_attempt_score"),
+        CheckConstraint("total_questions > 0", name="ck_note_quiz_attempt_total"),
+    )
+
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
+    note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
+    topic_id: Mapped[int] = mapped_column(ForeignKey("note_topics.id", ondelete="CASCADE"), index=True)
+    content_version: Mapped[int] = mapped_column(Integer)
+    idempotency_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    answers: Mapped[dict] = mapped_column(JSON)
+    score: Mapped[int] = mapped_column(Integer)
+    total_questions: Mapped[int] = mapped_column(Integer)
+    results: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
