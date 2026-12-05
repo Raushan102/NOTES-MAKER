@@ -63,3 +63,17 @@ def test_generated_content_rejects_failed_quality_review():
     }
     with pytest.raises(ValueError, match="quality review"):
         validate_generated_content(content)
+
+
+def test_generated_content_preserves_reference_and_animated_svg_visual_metadata():
+    content = valid_content()
+    content["notes"]["sections"][0]["visuals"] = [{
+        "type": "reference_image",
+        "url": "https://images.example.org/dda.png",
+        "source_url": "https://commons.wikimedia.org/wiki/File:DDA.png",
+        "source_title": "DDA example",
+        "alt_text": "A line drawn across a pixel grid",
+        "license": "CC BY-SA 4.0",
+    }]
+    normalized = validate_generated_content(content)
+    assert normalized["notes"]["sections"][0]["visuals"][0]["source_title"] == "DDA example"

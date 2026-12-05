@@ -11,7 +11,18 @@ def valid_content():
         "notes": {
             "title": "DDA Line Drawing Algorithm",
             "sections": [
-                {"heading": "Definition", "body": "DDA is an incremental line drawing algorithm."},
+                {
+                    "heading": "Definition",
+                    "body": "DDA is an incremental line drawing algorithm.",
+                    "visuals": [{
+                        "type": "reference_image",
+                        "url": "https://images.example.org/dda.png",
+                        "source_url": "https://commons.wikimedia.org/wiki/File:DDA.png",
+                        "source_title": "DDA example",
+                        "alt_text": "A line drawn across a pixel grid",
+                        "license": "CC BY-SA 4.0",
+                    }],
+                },
                 {"heading": "Working", "body": "The algorithm increments coordinates by fixed steps."},
                 {"heading": "Example", "body": "A line from (0, 0) to (4, 2) is drawn one step at a time."},
             ],
@@ -92,6 +103,7 @@ async def test_bridge_runs_task_and_saves_validated_content_via_version_checked_
     assert api.saved[0][2]["expected_version"] == 2
     assert api.saved[0][2]["access_token"] == "private-user-token"
     assert len(api.saved[0][2]["content"]["questions"]["questions"]) == 5
+    assert api.saved[0][2]["content"]["notes"]["sections"][0]["visuals"][0]["source_title"] == "DDA example"
     assert result["saved"]["version"] == 3
 
 

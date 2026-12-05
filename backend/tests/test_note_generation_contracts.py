@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.schemas.note_generation import NoteGenerationNotes, NoteGenerationRequest
+from app.schemas.notes import NotesSection
 
 
 def test_generated_notes_require_multiple_sections_and_key_points():
@@ -33,3 +34,81 @@ def test_generation_request_rejects_unknown_options():
         NoteGenerationRequest(force=True, use_demo_seed=True)
 
     assert NoteGenerationRequest().force is False
+
+
+def test_note_sections_accept_attributed_reference_images():
+    section = NotesSection(
+        heading="Reference image",
+        body="This section explains the reference image and its relevance.",
+        visuals=[{
+            "type": "reference_image",
+            "url": "https://images.example.org/dda-algorithm.png",
+            "source_url": "https://commons.wikimedia.org/wiki/File:DDA.png",
+            "source_title": "DDA line drawing example",
+            "alt_text": "A line drawn across a pixel grid",
+            "license": "CC BY-SA 4.0",
+            "creator": "Example author",
+            "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+        }],
+    )
+    assert section.visuals[0].type == "reference_image"
+    assert str(section.visuals[0].url).startswith("https://")
+
+
+def test_note_sections_accept_animated_svg_with_static_reduced_motion_fallback():
+    animated = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+        '<circle cx="10" cy="50" r="5"><animate attributeName="cx" '
+        'from="10" to="90" dur="2s" repeatCount="indefinite"/></circle></svg>'
+    )
+    fallback = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+        '<circle cx="50" cy="50" r="5"/></svg>'
+    )
+    section = NotesSection(
+        heading="Animated process",
+        body="This section explains how a point moves across the coordinate plane.",
+        visuals=[{
+            "type": "animated_svg",
+            "svg_source": animated,
+            "reduced_motion_svg_source": fallback,
+            "alt_text": "A point moving horizontally across a coordinate plane",
+            "description": "The point moves from the left side to the right side.",
+        }],
+    )
+    assert section.visuals[0].type == "animated_svg"
+
+
+@pytest.mark.parametrize("unsafe_svg", [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><script>alert(1)</script></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><use href="https://evil.example/x.svg#x"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect onload="alert(1)" width="5" height="5"/></svg>',
+])
+def test_note_sections_reject_unsafe_svg(unsafe_svg):
+    with pytest.raises(ValidationError):
+        NotesSection(
+            heading="Unsafe diagram",
+            body="This section contains a diagram that must be rejected safely.",
+            visuals=[{
+                "type": "static_svg",
+                "svg_source": unsafe_svg,
+                "alt_text": "An unsafe diagram",
+                "description": "This diagram contains prohibited SVG behavior.",
+            }],
+        )
+
+
+def test_reference_image_urls_must_use_https():
+    with pytest.raises(ValidationError):
+        NotesSection(
+            heading="HTTP image",
+            body="This section contains an image with an insecure source URL.",
+            visuals=[{
+                "type": "reference_image",
+                "url": "http://images.example.org/dda.png",
+                "source_url": "https://example.org/source",
+                "source_title": "DDA image",
+                "alt_text": "A line drawn across a pixel grid",
+                "license": "CC BY 4.0",
+            }],
+        )
