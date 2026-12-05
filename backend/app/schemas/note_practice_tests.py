@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 
 class NotePracticeTestCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    topic_ids: list[int] = Field(min_length=1, max_length=20)
+    topic_ids: list[StrictInt] = Field(min_length=1, max_length=20)
     idempotency_key: UUID | None = None
 
     @field_validator("topic_ids")
@@ -25,7 +25,7 @@ class NotePracticeTestCreate(BaseModel):
 class NotePracticeTestSubmit(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    answers: dict[str, int] = Field(min_length=1, max_length=100)
+    answers: dict[str, StrictInt] = Field(min_length=1, max_length=100)
 
     @field_validator("answers")
     @classmethod
