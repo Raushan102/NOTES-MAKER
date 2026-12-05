@@ -5,7 +5,7 @@ from datetime import datetime
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 
 class NoteTopicPlan(BaseModel):
@@ -79,9 +79,24 @@ class NoteContentUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content: dict[str, Any]
-    expected_version: int = Field(ge=0)
+    expected_version: StrictInt = Field(ge=0)
     change_source: Literal["user", "assistant", "dost", "regeneration"] = "user"
     change_summary: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_content_size(self) -> "NoteContentUpdate":
+        try:
+            encoded = json.dumps(
+                self.content,
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Topic content must contain valid JSON values.") from exc
+        if len(encoded) > 100_000:
+            raise ValueError("A topic content revision cannot exceed 100,000 characters.")
+        return self
 
 
 class NoteReadingProgressUpdate(BaseModel):
@@ -90,6 +105,13 @@ class NoteReadingProgressUpdate(BaseModel):
     percentage: float = Field(ge=0, le=100)
     status: Literal["not_started", "in_progress", "completed"] | None = None
     last_section_id: str | None = Field(default=None, max_length=180)
+
+    @field_validator("percentage", mode="before")
+    @classmethod
+    def reject_boolean_percentage(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("Reading percentage must be a number, not a boolean.")
+        return value
 
     @model_validator(mode="after")
     def validate_status_percentage(self) -> "NoteReadingProgressUpdate":
