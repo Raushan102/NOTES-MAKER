@@ -11,6 +11,7 @@ from agent_ecosystem.tools import ToolGrant
 class FakeSearchClient:
     def __init__(self, *args, **kwargs):
         self.calls = []
+        self.fetch_calls = []
 
     async def search(self, query, *, task_id, parent_task_id=None, providers=(), max_results=8):
         self.calls.append((query, task_id, parent_task_id, providers, max_results))
@@ -28,6 +29,7 @@ class FakeSearchClient:
         }
 
     async def fetch_evidence(self, task_id, citation_ids):
+        self.fetch_calls.append((task_id, citation_ids))
         return {"results": [{
             "citation_id": citation_ids[0],
             "url": "https://arxiv.org/abs/1234.5678",
@@ -90,6 +92,7 @@ async def test_build_generation_bridge_registers_research_search_with_dual_grant
     executor = captured["runtime"]["tool_executor"]
     assert tools == frozenset({"research.search", "research.fetch_evidence"})
     assert captured["bridge"]["allowed_tools"] == tools
+    assert captured["runtime"]["master_allowed_tools"] == frozenset({"research.fetch_evidence"})
 
     result = await executor.invoke(
         "research.search",
@@ -106,6 +109,23 @@ async def test_build_generation_bridge_registers_research_search_with_dual_grant
         ToolGrant(role_tools=tools, task_tools=tools, task_id="task-a"),
     )
     assert fetched["results"][0]["content"] == "Full stored abstract"
+
+    master_fetched = await executor.invoke(
+        "research.fetch_evidence",
+        {"citation_ids": ["a" * 16]},
+        ToolGrant(
+            role_tools=tools,
+            task_tools=tools,
+            task_id="master-role-task",
+            parent_task_id="root-a",
+            role_name="master",
+        ),
+    )
+    assert master_fetched["results"][0]["content"] == "Full stored abstract"
+    assert fake_search.fetch_calls == [
+        ("task-a", ("a" * 16,)),
+        ("root-a", ("a" * 16,)),
+    ]
 
     with pytest.raises(PermissionError, match="trusted task context"):
         await executor.invoke(
