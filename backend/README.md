@@ -808,7 +808,7 @@ Remedial notes are stored separately from the approved topic notes and quiz. Reg
 ### Multi-topic practice tests
 
 - `POST /api/notes/{note_id}/practice-tests` creates one test across 1–20 selected topic IDs from the note's current syllabus. It captures the topic content revision and safe question text at test creation.
-- `GET /api/notes/{note_id}/practice-tests/{test_id}` retrieves the test. Before submission, it contains only question stems and option text; answer keys remain in the private schema.
+- `GET /api/notes/{note_id}/practice-tests` lists recent tests for the note. `GET /api/notes/{note_id}/practice-tests/{test_id}` retrieves one test. Before submission, it contains only question stems and option text; answer keys remain in the private schema.
 - `POST /api/notes/{note_id}/practice-tests/{test_id}/submit` accepts an `answers` object keyed by zero-based question index. The server grades the entire test, returns explanations after submission, records per-topic attempts, and refreshes each topic's revision-specific learning performance.
 - Test submissions are idempotent. Repeating a submission returns the already-saved result rather than grading twice. A test remains tied to the exact topic content versions used when it was created, even if the syllabus changes later.
 - Test sessions, answers and results are owner-scoped. The session's pre-submission question snapshot contains no answer key.
