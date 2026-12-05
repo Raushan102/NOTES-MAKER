@@ -139,3 +139,27 @@ continue to enforce URL validation, domain allow-lists, robots/terms checks,
 DNS-pinned transport, and network isolation. Tool output includes the source URL
 and a stable citation identifier, but the current browser-render tool does not
 replace the separate acquisition/evidence registry workflow.
+
+
+## Private research search tool
+
+The browser gateway service also exposes the authenticated
+`POST /internal/research-search` endpoint. It runs MediaWiki, arXiv, and
+Crossref adapters inside the egress-controlled gateway; the agent service does
+not make direct provider API calls. Configure the gateway allow-list and
+operator-reviewed terms list in `browser-gateway.env.example`. The sample
+includes the API domains, arXiv result domain, and DOI resolver. Review current
+terms before approving any domain.
+
+Set `RESEARCH_GATEWAY_URL` and `RESEARCH_GATEWAY_TOKEN` in the agent service
+environment to enable `research.search`. Use the same gateway token configured
+as `BROWSER_GATEWAY_TOKEN` on the gateway, but keep it distinct from the
+NOTES-MAKER service token and browser-worker token. Leave both variables blank
+to disable search. The worker role and each generation task must both be
+granted the tool; the model cannot grant itself access.
+
+Search results are policy-filtered and registered with stable citation IDs.
+The current evidence registry is in-memory and resets when the gateway restarts;
+persisted evidence storage is not yet implemented. Results already returned to
+an active generation are carried in the worker output and can be cited by the
+master agent.
