@@ -11,12 +11,14 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_user
 from app.db import get_user_db
 from app.models import UserNote
+from app.services import learning
 from app.note_models import (
     NoteQuizAttempt,
     NoteSyllabusVersion,
     NoteTopic,
     NoteTopicContentVersion,
     NoteTopicPlacement,
+    NoteTopicPerformance,
 )
 from app.schemas.note_quiz import NoteQuizAttemptCreate
 
@@ -45,6 +47,51 @@ def _attempt_out(row: NoteQuizAttempt) -> dict[str, Any]:
         "results": row.results,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
+
+
+def _refresh_topic_performance(
+    db: Session, *, owner_id: str, note_id: int, topic_id: int, content_version: int
+) -> NoteTopicPerformance:
+    """Recompute the latest-ten weighted score for one immutable quiz revision."""
+    attempts = db.scalars(
+        select(NoteQuizAttempt)
+        .where(
+            NoteQuizAttempt.owner_id == owner_id,
+            NoteQuizAttempt.note_id == note_id,
+            NoteQuizAttempt.topic_id == topic_id,
+            NoteQuizAttempt.content_version == content_version,
+        )
+        .order_by(NoteQuizAttempt.created_at.desc(), NoteQuizAttempt.id.desc())
+        .limit(10)
+    ).all()
+    recent_answers = [
+        bool(result.get("is_correct"))
+        for attempt in attempts
+        for result in reversed(attempt.results or [])
+    ][:10]
+    answer_count = len(recent_answers)
+    score = learning.compute_score(recent_answers)
+    row = db.scalar(
+        select(NoteTopicPerformance).where(
+            NoteTopicPerformance.owner_id == owner_id,
+            NoteTopicPerformance.note_id == note_id,
+            NoteTopicPerformance.topic_id == topic_id,
+            NoteTopicPerformance.content_version == content_version,
+        ).with_for_update()
+    )
+    if row is None:
+        row = NoteTopicPerformance(
+            owner_id=owner_id,
+            note_id=note_id,
+            topic_id=topic_id,
+            content_version=content_version,
+        )
+        db.add(row)
+    row.answers = answer_count
+    row.score = score
+    row.is_weak = learning.is_weak(answer_count, score)
+    row.is_mastered = learning.is_mastered(answer_count, score)
+    return row
 
 
 def _load_quiz(
@@ -147,7 +194,7 @@ def submit_note_topic_quiz(
     """Grade answers privately and persist the immutable attempt result."""
     _owned_note(db, note_id, user["id"])
     topic = db.scalar(
-        select(NoteTopic).where(NoteTopic.id == topic_id, NoteTopic.note_id == note_id)
+        select(NoteTopic).where(NoteTopic.id == topic_id, NoteTopic.note_id == note_id).with_for_update()
     )
     if topic is None:
         raise HTTPException(status_code=404, detail="Topic not found.")
@@ -186,6 +233,14 @@ def submit_note_topic_quiz(
         results=results,
     )
     db.add(row)
+    db.flush()
+    performance = _refresh_topic_performance(
+        db,
+        owner_id=user["id"],
+        note_id=note_id,
+        topic_id=topic_id,
+        content_version=selected_version,
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -207,7 +262,14 @@ def submit_note_topic_quiz(
                 return _attempt_out(existing)
         raise HTTPException(status_code=409, detail="The quiz attempt could not be saved. Please retry.")
     db.refresh(row)
-    return _attempt_out(row)
+    output = _attempt_out(row)
+    output["performance"] = {
+        "answers": performance.answers,
+        "score": round(performance.score, 4),
+        "is_weak": performance.is_weak,
+        "is_mastered": performance.is_mastered,
+    }
+    return output
 
 
 @router.get("/{note_id}/topics/{topic_id}/quiz/attempts/{attempt_id}")
@@ -230,3 +292,83 @@ def get_note_topic_quiz_attempt(
     if row is None:
         raise HTTPException(status_code=404, detail="Quiz attempt not found.")
     return _attempt_out(row)
+
+
+
+@router.get("/{note_id}/performance")
+def get_note_performance(
+    note_id: int,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> dict[str, Any]:
+    """Return owner-only learning metrics, separated by topic content revision."""
+    note = _owned_note(db, note_id, user["id"])
+    rows = db.scalars(
+        select(NoteTopicPerformance)
+        .where(
+            NoteTopicPerformance.owner_id == user["id"],
+            NoteTopicPerformance.note_id == note.id,
+        )
+        .order_by(NoteTopicPerformance.topic_id, NoteTopicPerformance.content_version)
+    ).all()
+    topics = {
+        row.id: row for row in db.scalars(
+            select(NoteTopic).where(NoteTopic.note_id == note.id)
+        ).all()
+    }
+    return {
+        "note_id": note.id,
+        "topics": [
+            {
+                "topic_id": row.topic_id,
+                "topic_title": topics[row.topic_id].title if row.topic_id in topics else "Archived topic",
+                "content_version": row.content_version,
+                "answers": row.answers,
+                "score": round(row.score, 4),
+                "is_weak": row.is_weak,
+                "is_mastered": row.is_mastered,
+                "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+            }
+            for row in rows
+        ],
+    }
+
+
+@router.get("/{note_id}/topics/{topic_id}/performance")
+def get_note_topic_performance(
+    note_id: int,
+    topic_id: int,
+    content_version: int | None = None,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> dict[str, Any]:
+    _owned_note(db, note_id, user["id"])
+    topic = db.scalar(
+        select(NoteTopic).where(NoteTopic.id == topic_id, NoteTopic.note_id == note_id)
+    )
+    if topic is None:
+        raise HTTPException(status_code=404, detail="Topic not found.")
+    query = select(NoteTopicPerformance).where(
+        NoteTopicPerformance.owner_id == user["id"],
+        NoteTopicPerformance.note_id == note_id,
+        NoteTopicPerformance.topic_id == topic_id,
+    )
+    if content_version is not None:
+        query = query.where(NoteTopicPerformance.content_version == content_version)
+    rows = db.scalars(query.order_by(NoteTopicPerformance.content_version)).all()
+    return {
+        "note_id": note_id,
+        "topic_id": topic_id,
+        "topic_title": topic.title,
+        "performance": [
+            {
+                "content_version": row.content_version,
+                "answers": row.answers,
+                "score": round(row.score, 4),
+                "is_weak": row.is_weak,
+                "is_mastered": row.is_mastered,
+                "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+            }
+            for row in rows
+        ],
+    }
