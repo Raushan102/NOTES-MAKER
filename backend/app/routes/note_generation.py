@@ -22,6 +22,7 @@ from app.note_models import (
     NoteTopicContentVersion,
     NoteTopicPlacement,
 )
+from app.services.note_quiz_keys import split_quiz_content
 from app.schemas.note_generation import NoteGenerationJobOut, NoteGenerationRequest
 from app.services.note_generation_jobs import owner_session, schedule_note_generation_job
 from app.sse import SSE_HEADERS, sse
@@ -130,7 +131,7 @@ async def generate_note_topic(
             "progress": 100,
             "error": None,
             "message": "Topic content already exists. Send force=true to regenerate it.",
-            "content": latest.content if latest is not None else None,
+            "content": split_quiz_content(latest.content)[0] if latest is not None else None,
         }
 
     job = NoteGenerationJob(
