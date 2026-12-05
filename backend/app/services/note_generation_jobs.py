@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from datetime import timedelta
 from contextlib import contextmanager
@@ -33,20 +32,10 @@ logger = logging.getLogger("app.note_generation_jobs")
 
 @contextmanager
 def owner_session(owner_id: str) -> Iterator[Session]:
-    """Open a short DB session under the authenticated user's RLS identity."""
+    """Open a worker session whose every transaction uses the owner's RLS identity."""
     db = SessionLocal()
+    db.info["auth_user_id"] = owner_id
     try:
-        if db.bind is not None and db.bind.dialect.name == "postgresql":
-            connection = db.connection()
-            connection.exec_driver_sql("SET LOCAL ROLE authenticated")
-            connection.execute(
-                text("SELECT set_config('request.jwt.claim.sub', :user_id, true)"),
-                {"user_id": owner_id},
-            )
-            connection.execute(
-                text("SELECT set_config('request.jwt.claims', :claims, true)"),
-                {"claims": json.dumps({"sub": owner_id, "role": "authenticated"})},
-            )
         yield db
     finally:
         db.close()
