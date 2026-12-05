@@ -83,9 +83,9 @@ class AgentEcosystemClient:
                     url,
                     headers=headers,
                     json={
-                "job_id": job_id,
-                "expected_content_version": expected_content_version,
-            },
+                        "job_id": job_id,
+                        "expected_content_version": expected_content_version,
+                    },
                 )
         except httpx.HTTPError as exc:
             raise AgentEcosystemError("The private agent ecosystem service could not be reached") from exc
