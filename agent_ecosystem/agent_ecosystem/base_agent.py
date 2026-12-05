@@ -114,7 +114,11 @@ class BaseAgent:
             result = await self.tool_executor.invoke(
                 name,
                 arguments,
-                ToolGrant(role_tools=self.allowed_tools, task_tools=task.allowed_tools),
+                ToolGrant(
+                    role_tools=self.allowed_tools,
+                    task_tools=task.allowed_tools,
+                    task_id=task.task_id,
+                ),
             )
             result_text = json.dumps(result, ensure_ascii=False, default=str)
             if len(result_text) > self.max_tool_result_chars:
