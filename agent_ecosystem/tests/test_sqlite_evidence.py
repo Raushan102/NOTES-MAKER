@@ -143,3 +143,37 @@ def test_sqlite_registry_migrates_schema_v1_to_v2(tmp_path):
         }
     assert version == "2"
     assert "evidence_task_links" in tables
+
+
+def test_sqlite_registry_closes_connections_after_read_operations(tmp_path, monkeypatch):
+    registry = SQLiteResearchSourceRegistry(tmp_path / "evidence.sqlite3")
+    item = registry.add(source(), policy())
+    registry.associate_task("task-a", item.citation_id)
+
+    original_connect = registry._connect
+    opened = []
+
+    class TrackedConnection:
+        def __init__(self, connection):
+            self.connection = connection
+            self.closed = False
+            opened.append(self)
+
+        def close(self):
+            self.closed = True
+            self.connection.close()
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+    monkeypatch.setattr(
+        registry, "_connect",
+        lambda: TrackedConnection(original_connect()),
+    )
+
+    assert registry.get(item.citation_id) == item
+    assert registry.get_for_task("task-a", item.citation_id) == item
+    assert registry.list_for_task("task-a") == (item,)
+    assert registry.list_sources() == (item,)
+    assert registry.find_duplicate_content("abstract") == item
+    assert opened and all(connection.closed for connection in opened)
