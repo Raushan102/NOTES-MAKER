@@ -458,6 +458,21 @@ async def run_note_generation_job(
             job.completed_at = utcnow()
             _event(db, job, "completed", "completed", 100, "Topic content is ready.")
             db.commit()
+    except asyncio.CancelledError:
+        logger.warning("private note generation job %s was cancelled", job_id)
+        try:
+            await asyncio.to_thread(
+                _mark_failed,
+                job_id,
+                owner_id,
+                ConflictError("Generation was cancelled before completion. Retry this topic."),
+            )
+        except Exception:
+            logger.exception(
+                "could not persist cancellation for private note generation job %s",
+                job_id,
+            )
+        raise
     except Exception as exc:
         logger.exception("private note generation job %s failed", job_id)
         try:
