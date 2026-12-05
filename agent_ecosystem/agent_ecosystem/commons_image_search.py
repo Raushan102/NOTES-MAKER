@@ -6,7 +6,6 @@ provider does not download, proxy, or persist image binaries.
 from __future__ import annotations
 
 import json
-import re
 from html.parser import HTMLParser
 from urllib.parse import urlencode, urlsplit, urlunsplit, quote
 
@@ -122,6 +121,8 @@ class CommonsImageSearchProvider:
                 source_url = canonicalize_source_url(source_url)
             except ValueError:
                 continue
+            if not image_url.startswith("https://") or not source_url.startswith("https://"):
+                continue
             image_host = (urlsplit(image_url).hostname or "").lower()
             source_host = (urlsplit(source_url).hostname or "").lower()
             if image_host != "upload.wikimedia.org" or source_host != "commons.wikimedia.org":
@@ -132,8 +133,11 @@ class CommonsImageSearchProvider:
             license_name, _ = _metadata_text(
                 (metadata.get("LicenseShortName") or {}).get("value")
             )
-            license_url, license_link = _metadata_text(
+            license_text, license_link = _metadata_text(
                 (metadata.get("LicenseUrl") or {}).get("value")
+            )
+            license_url = license_link or (
+                license_text if license_text.startswith("https://") else ""
             )
             creator, _ = _metadata_text((metadata.get("Artist") or {}).get("value"))
             description, _ = _metadata_text(
@@ -141,8 +145,6 @@ class CommonsImageSearchProvider:
             )
             if not license_name or license_name.casefold() in {"unknown", "unspecified"}:
                 continue
-            if not license_url and license_link:
-                license_url = license_link
             if license_url and not license_url.startswith("https://"):
                 license_url = ""
 
