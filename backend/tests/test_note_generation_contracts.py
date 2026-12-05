@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.note_generation import NoteGenerationNotes, NoteGenerationRequest
+from app.schemas.note_generation import NoteGeneratedContent, NoteGenerationNotes, NoteGenerationRequest
 from app.schemas.notes import NotesSection
 
 
@@ -127,4 +127,43 @@ def test_reference_images_reject_private_network_hosts():
                 "alt_text": "An image hosted on a private address",
                 "license": "CC BY 4.0",
             }],
+        )
+
+
+def test_complete_generated_content_requires_both_quality_checks_to_pass():
+    notes = {
+        "title": "DDA Line Algorithm",
+        "sections": [
+            {"heading": "Definition", "body": "DDA is an incremental line drawing algorithm."},
+            {"heading": "Working", "body": "The algorithm increments coordinates by fixed steps."},
+            {"heading": "Example", "body": "A line from (0, 0) to (4, 2) is drawn one step at a time."},
+        ],
+        "key_points": ["Incremental steps", "Coordinate increments", "Pixel rounding"],
+    }
+    questions = {
+        "questions": [
+            {
+                "stem": f"Question {index}: What does DDA calculate?",
+                "options": [
+                    {"text": "Coordinate increments"},
+                    {"text": "Database records"},
+                    {"text": "Sound frequency"},
+                    {"text": "File permissions"},
+                ],
+                "correct_index": 0,
+                "explanation": "DDA calculates coordinate increments to draw a line.",
+                "difficulty": "easy",
+            }
+            for index in range(1, 6)
+        ]
+    }
+    with pytest.raises(ValidationError, match="quality review"):
+        NoteGeneratedContent(
+            notes=notes,
+            questions=questions,
+            quality_check={
+                "notes_ok": True,
+                "questions_ok": False,
+                "issues": ["Quiz answer key failed verification"],
+            },
         )

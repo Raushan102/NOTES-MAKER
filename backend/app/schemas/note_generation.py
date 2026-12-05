@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.notes import Notes, NotesSection
 from app.schemas.quiz import QuestionSet
@@ -33,6 +33,16 @@ class NoteGeneratedContent(BaseModel):
     notes: NoteGenerationNotes
     questions: QuestionSet
     quality_check: NoteGenerationReview
+
+    @model_validator(mode="after")
+    def require_approved_quality_check(self) -> "NoteGeneratedContent":
+        if not self.quality_check.notes_ok or not self.quality_check.questions_ok:
+            details = "; ".join(self.quality_check.issues[:5])
+            raise ValueError(
+                "Independent quality review did not approve notes and quiz"
+                + (f": {details}" if details else "")
+            )
+        return self
 
 
 class NoteGenerationRequest(BaseModel):
