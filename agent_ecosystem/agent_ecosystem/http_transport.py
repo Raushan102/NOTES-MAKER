@@ -138,7 +138,10 @@ class AiohttpPinnedFetcher:
             timeout=timeout,
             trust_env=False,
             auto_decompress=False,
-            headers={"Accept-Encoding": "identity"},
+            headers={
+                "Accept-Encoding": "identity",
+                "User-Agent": "NOTES-MAKER-AgentEcosystem/1.0",
+            },
         ) as session:
             async with session.get(
                 canonical,
