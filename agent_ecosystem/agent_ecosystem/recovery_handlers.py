@@ -49,6 +49,7 @@ class RecoveryHandlerRegistry:
 
     def __init__(self) -> None:
         self._handlers: dict[RecoveryAction, RegisteredRecoveryHandler] = {}
+        self._alternate_tools: dict[str, RecoveryHandler] = {}
 
     def register(
         self,
@@ -85,3 +86,21 @@ class RecoveryHandlerRegistry:
     def validate_output(self, action: RecoveryAction, output: Any) -> bool:
         registered = self.get(action)
         return bool(registered.validator and registered.validator(output))
+
+    def register_alternate_tool(self, name: str, handler: RecoveryHandler) -> None:
+        if not name.strip() or name in self._alternate_tools:
+            raise ValueError("Alternate tool name must be non-empty and unique")
+        self._alternate_tools[name] = handler
+
+    def available_alternate_tools(
+        self, role_tools: frozenset[str], task_tools: frozenset[str]
+    ) -> frozenset[str]:
+        return frozenset(self._alternate_tools).intersection(role_tools, task_tools)
+
+    async def invoke_alternate_tool(self, name: str, context: RecoveryContext) -> Any:
+        if name not in self._alternate_tools:
+            raise KeyError(f"No trusted alternate tool handler registered: {name}")
+        result = self._alternate_tools[name](context)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
