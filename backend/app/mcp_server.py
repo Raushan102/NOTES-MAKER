@@ -25,9 +25,10 @@ mcp = FastMCP(
         "prepare an edit preview, but never claim it is saved. Saving requires "
         "the user's separate confirmation through the application UI."
     ),
+    host="127.0.0.1",
+    port=8001,
     stateless_http=True,
     json_response=True,
-    streamable_http_path="/",
 )
 router = APIRouter(prefix="/notes", tags=["DOST edit proposals"])
 PROPOSAL_TTL = timedelta(minutes=10)
@@ -248,6 +249,5 @@ async def propose_note_update(
     )
 
 
-def streamable_http_app():
-    """Return the official MCP Streamable HTTP ASGI application."""
-    return mcp.streamable_http_app()
+if __name__ == "__main__":
+    mcp.run(transport="streamable-http")
