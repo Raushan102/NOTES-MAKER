@@ -137,3 +137,37 @@ def test_restore_rejects_terminal_task(tmp_path):
 
     with pytest.raises(ValueError, match="terminal"):
         store.restore_task(task.task_id)
+
+
+@pytest.mark.asyncio
+async def test_parent_and_all_planned_children_are_checkpointed(tmp_path):
+    from agent_ecosystem.planning import ExecutionPlan, PlannedSubtask
+
+    store = SQLiteCheckpointStore(tmp_path / "tasks.sqlite3")
+    agents = AgentRegistry()
+
+    async def worker(task):
+        return {"completed": task.goal}
+
+    agents.register(AgentRole("worker", "worker", frozenset({"text"}), frozenset(), worker))
+
+    class FixedPlanner:
+        async def plan(self, task):
+            return ExecutionPlan(
+                summary="one child",
+                subtasks=(PlannedSubtask("worker", "child work", {"value": 1}, frozenset({"text"})),),
+            )
+
+    root = Task("parent work", {})
+    result = await MasterOrchestrator(agents, checkpoint_store=store).execute_task(
+        root, FixedPlanner()
+    )
+
+    parent_checkpoint = store.load(root.task_id)
+    assert result == [{"completed": "child work"}]
+    assert parent_checkpoint is not None
+    child_id = parent_checkpoint.output["subtask_ids"][0]
+    child_checkpoint = store.load(child_id)
+    assert child_checkpoint is not None
+    assert child_checkpoint.parent_task_id == root.task_id
+    assert child_checkpoint.status == TaskStatus.COMPLETED
