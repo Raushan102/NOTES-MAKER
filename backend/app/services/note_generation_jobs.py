@@ -21,10 +21,12 @@ from app.note_models import (
     NoteSyllabusVersion,
     NoteTopic,
     NoteTopicContentVersion,
+    NoteTopicQuizAnswerKey,
     NoteTopicPlacement,
     NoteUnit,
 )
 from app.services.note_generation import generate_topic_content
+from app.services.note_quiz_keys import split_quiz_content
 
 logger = logging.getLogger("app.note_generation_jobs")
 
@@ -324,21 +326,31 @@ async def run_note_generation_job(job_id: int, owner_id: str) -> None:
                 )
 
             new_version = job.expected_content_version + 1
+            generated_content, answer_key = split_quiz_content(
+                generated.model_dump(mode="json")
+            )
             revision = NoteTopicContentVersion(
                 note_id=job.note_id,
                 topic_id=job.topic_id,
                 syllabus_version_id=job.syllabus_version_id,
                 version=new_version,
-                content={
-                    **generated.model_dump(mode="json"),
-                    "models": models,
-                },
+                content={**generated_content, "models": models},
                 change_source="regeneration",
                 change_summary="Generated and reviewed topic notes and quiz",
                 instructions_snapshot=context["instructions"],
                 changed_by=owner_id,
             )
             db.add(revision)
+            db.flush()
+            if answer_key is not None:
+                db.add(NoteTopicQuizAnswerKey(
+                    owner_id=owner_id,
+                    note_id=job.note_id,
+                    topic_id=job.topic_id,
+                    source_content_version=new_version,
+                    quiz_type="topic",
+                    answer_key=answer_key,
+                ))
             topic.content_version = new_version
             topic.generation_status = "completed"
             topic.generation_error = None
