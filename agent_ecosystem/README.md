@@ -262,3 +262,11 @@ uvicorn agent_ecosystem.service_app:create_app --factory --host 127.0.0.1 --port
 The service exposes `POST /v1/notes/{note_id}/topics/{topic_id}/generate`. It requires both the user's NOTES-MAKER bearer token and the shared `X-Agent-Service-Token`. The user's token is forwarded to the authenticated NOTES-MAKER API for note/structure/topic reads and version-checked content persistence; it is not written to task input or checkpoints. The service has no public docs, no CORS configuration, and no database connection to NOTES-MAKER.
 
 **Deployment:** keep this service on a private network behind the trusted NOTES-MAKER application proxy. Do not expose it directly to the public internet. Configure proxy request timeouts to exceed the task timeout. The private service endpoint runs synchronously within the backend's existing persisted background job. NOTES-MAKER remains responsible for job ownership, status, progress events, retries, and final API validation. The ecosystem service itself does not expose a public job queue. The current backend worker reports coarse ecosystem progress while the runtime executes; finer worker-level progress forwarding and safe resume after process restart remain future hardening work.
+
+To enable the integration in the NOTES-MAKER backend, set these backend environment variables:
+
+- `AGENT_ECOSYSTEM_ENABLED=true`
+- `AGENT_ECOSYSTEM_URL=http://127.0.0.1:8010` for local development, or the private HTTPS service origin in deployment.
+- `AGENT_ECOSYSTEM_SERVICE_TOKEN` to the same random 32+ character secret configured as `AGENT_ECOSYSTEM_SERVICE_TOKEN` in the private service.
+
+Keep the service on a private network. Do not expose its port publicly. Restart the NOTES-MAKER backend after changing the feature flag or service settings.
