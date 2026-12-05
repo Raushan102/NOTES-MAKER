@@ -22,7 +22,7 @@ from app.services.note_generation_jobs import (
     resume_queued_note_generation_jobs,
 )
 from app.errors import AppError
-from app.mcp_server import router as dost_proposal_router, streamable_http_app
+from app.mcp_server import router as dost_proposal_router
 from app.routes import auth, chat, health, jobs, notes, syllabus, tests, topics, user_notes, note_hierarchy, note_generation, note_quiz, note_learning, note_chat, note_practice_tests, note_remedial_quiz
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -190,7 +190,3 @@ if get_settings().enable_legacy_demo_api:
     app.include_router(chat.router, prefix="/api")
     app.include_router(jobs.router, prefix="/api")
 
-
-# Official MCP Streamable HTTP endpoint for authenticated DOST tool clients.
-# The MCP app is mounted separately from the ordinary JSON API.
-app.mount("/mcp", streamable_http_app())
