@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .acquisition import FetchedDocument
 from .browser_rendering import BrowserNetworkGateway
+from .request_limits import RequestBodyLimitMiddleware
 
 
 class BrowserFetchRequest(BaseModel):
@@ -48,6 +49,8 @@ def create_browser_gateway_app(
         redoc_url=None,
         openapi_url=None,
     )
+
+    app.add_middleware(RequestBodyLimitMiddleware, max_bytes=8 * 1024)
 
     @app.post("/internal/browser-fetch", response_model=BrowserFetchResponse)
     async def fetch_resource(
