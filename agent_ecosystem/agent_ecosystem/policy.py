@@ -38,6 +38,12 @@ class ToolRegistry:
             raise ValueError(f"Tool already registered: {tool.name}")
         self._tools[tool.name] = tool
 
+    def get(self, name: str) -> ToolDefinition:
+        try:
+            return self._tools[name]
+        except KeyError as exc:
+            raise PolicyDenied(f"Tool '{name}' is not registered") from exc
+
     def authorize(self, tool_name: str, role_grants: frozenset[str], task_grants: frozenset[str]) -> ToolDefinition:
         if tool_name.startswith(FORBIDDEN_TOOL_PREFIXES):
             raise PolicyDenied(f"Host source/system mutation is prohibited: {tool_name}")
