@@ -597,12 +597,13 @@ migration files in order in **Supabase Dashboard → SQL Editor**:
 3. `backend/migrations/003_note_relationship_integrity.sql`
 4. `backend/migrations/004_note_history_and_constraints.sql`
 5. `backend/migrations/005_note_generation_jobs.sql`
+6. `backend/migrations/006_note_quiz_attempts.sql`
 
 These migrations create and secure the private-note tables, associate each
 content revision with the syllabus version under which it was created, harden
-hierarchy constraints, and add owner-scoped generation jobs and progress events.
+hierarchy constraints, owner-scoped generation jobs and progress events, and server-graded quiz attempts.
 PostgreSQL startup does not create those tables automatically; it checks that
-migration level 5 has been recorded and fails closed if the required schema is missing. For
+migration level 6 has been recorded and fails closed if the required schema is missing. For
 PostgreSQL requests, the backend switches to the `authenticated` role and sets
 the verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
 
