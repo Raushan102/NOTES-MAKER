@@ -47,6 +47,113 @@ class MasterOrchestrator:
         self.checkpoint_store = checkpoint_store
         self._semaphore = asyncio.Semaphore(max_workers)
 
+    async def resume_task(self, parent_task_id: str) -> list[Any] | FailureReport:
+        """Resume a planned parent from child checkpoints without replaying completed work.
+
+        Incomplete retry-safe children may be restored and dispatched. Any child
+        with ambiguous side effects, missing role metadata, or terminal failure
+        blocks automatic resume and is reported for operator reconciliation.
+        """
+        if self.checkpoint_store is None or not hasattr(self.checkpoint_store, "list_children"):
+            raise RuntimeError("Parent/child resume requires a checkpoint store with list_children()")
+        parent_checkpoint = self.checkpoint_store.load(parent_task_id)
+        if parent_checkpoint is None:
+            raise KeyError(f"No checkpoint found for parent task: {parent_task_id}")
+        if not isinstance(parent_checkpoint.output, dict):
+            raise ValueError("Parent checkpoint has no persisted execution plan")
+        expected_ids = parent_checkpoint.output.get("subtask_ids")
+        if not isinstance(expected_ids, list) or not expected_ids:
+            raise ValueError("Parent checkpoint does not contain child task IDs")
+
+        child_checkpoints = self.checkpoint_store.list_children(parent_task_id)
+        by_id = {item.task_id: item for item in child_checkpoints}
+        if any(task_id not in by_id for task_id in expected_ids):
+            raise RuntimeError("One or more planned child checkpoints are missing")
+
+        results: list[Any] = []
+        pending: list[WorkerAssignment] = []
+        for child_id in expected_ids:
+            checkpoint = by_id[child_id]
+            if checkpoint.status == TaskStatus.COMPLETED:
+                results.append(checkpoint.output)
+                continue
+            if checkpoint.status in {TaskStatus.FAILED, TaskStatus.CANCELLED}:
+                return FailureReport(
+                    task_id=parent_task_id,
+                    summary=f"Child task {child_id} is terminal ({checkpoint.status.value})",
+                    next_steps=["Reconcile the child task and explicitly create a safe retry before resuming the parent."],
+                )
+            if not checkpoint.assigned_role:
+                return FailureReport(
+                    task_id=parent_task_id,
+                    summary=f"Child task {child_id} has no persisted worker role",
+                    next_steps=["Restore the task's trusted role assignment before resuming."],
+                )
+            try:
+                restored = self.checkpoint_store.restore_task(child_id)
+                role = self.agents.get(checkpoint.assigned_role)
+            except Exception as exc:
+                return FailureReport(
+                    task_id=parent_task_id,
+                    summary=f"Child task {child_id} cannot be safely restored",
+                    attempts=[FailureAttempt(
+                        component="checkpoint_store",
+                        kind=classify_failure(exc),
+                        message=safe_error_message(exc),
+                        recovery_action="reconcile possible external side effects before retrying",
+                        recoverable=False,
+                    )],
+                    next_steps=["Inspect the child checkpoint and reconcile external side effects before resubmitting."],
+                )
+            if not self._supports(role, restored):
+                return FailureReport(
+                    task_id=parent_task_id,
+                    summary=f"Persisted worker role '{role.name}' no longer satisfies child permissions",
+                    next_steps=["Review current registered-role capabilities and tool grants; do not bypass policy."],
+                )
+            pending.append(WorkerAssignment(role.name, restored))
+
+        if pending:
+            dispatched = await self.execute(pending)
+            if isinstance(dispatched, FailureReport):
+                return dispatched
+            result_by_id = {assignment.task.task_id: value for assignment, value in zip(pending, dispatched)}
+        else:
+            result_by_id = {}
+
+        ordered_results = []
+        for child_id in expected_ids:
+            checkpoint = self.checkpoint_store.load(child_id)
+            if checkpoint is None or checkpoint.status != TaskStatus.COMPLETED:
+                return FailureReport(
+                    task_id=parent_task_id,
+                    summary=f"Child task {child_id} did not reach completed status",
+                    next_steps=["Inspect the child checkpoint before attempting another resume."],
+                )
+            ordered_results.append(checkpoint.output)
+
+        parent = Task(
+            goal=parent_checkpoint.goal,
+            input=parent_checkpoint.input,
+            task_id=parent_checkpoint.task_id,
+            parent_task_id=parent_checkpoint.parent_task_id,
+            assigned_role=parent_checkpoint.assigned_role,
+            required_capabilities=frozenset(parent_checkpoint.required_capabilities),
+            allowed_tools=frozenset(parent_checkpoint.allowed_tools),
+            retry_safe=parent_checkpoint.retry_safe,
+            status=TaskStatus.RUNNING,
+            output=parent_checkpoint.output,
+            errors=list(parent_checkpoint.errors),
+        )
+        parent.output = {
+            "plan_summary": parent_checkpoint.output.get("plan_summary", parent.goal),
+            "subtask_ids": expected_ids,
+            "results": ordered_results,
+        }
+        parent.status = TaskStatus.COMPLETED
+        self._checkpoint(parent)
+        return ordered_results
+
     def _checkpoint(self, task: Task) -> None:
         if self.checkpoint_store is not None:
             self.checkpoint_store.save(task)
