@@ -138,6 +138,14 @@ Required network behavior:
 
 Verify the negative direct-network test from inside the actual deployed worker container. A successful image build or Playwright request-interception test is not proof of OS-level egress isolation.
 
+The repository includes a preflight for this exact check. Run it inside the worker container after deployment, with `BROWSER_GATEWAY_URL` set to the private gateway origin:
+
+```sh
+python -m agent_ecosystem.browser_worker_isolation_smoke
+```
+
+It must report the private gateway as reachable while public DNS resolution and direct TCP egress to a public address both fail. A failed check means the worker network policy is not ready; do not enable browser rendering. This is a deployment test, not a CI substitute, because the CI runner does not share the worker's production network boundary.
+
 ## 8. End-to-end generation acceptance test
 
 Use a disposable test note/topic owned by a test account. Start with a short topic and a low-cost real model. Record the starting content version.
