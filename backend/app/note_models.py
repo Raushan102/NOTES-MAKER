@@ -614,3 +614,42 @@ class NotePracticeTest(Base):
     total_questions: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class NoteDostEditProposal(Base):
+    """Short-lived, owner-bound proposal awaiting an explicit user confirmation."""
+
+    __tablename__ = "note_dost_edit_proposals"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["note_id", "owner_id"],
+            ["user_notes.id", "user_notes.owner_id"],
+            ondelete="CASCADE",
+            name="fk_note_dost_proposal_owner_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "topic_id"],
+            ["note_topics.note_id", "note_topics.id"],
+            ondelete="CASCADE",
+            name="fk_note_dost_proposal_topic_same_note",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'confirmed', 'expired', 'stale')",
+            name="ck_note_dost_proposal_status",
+        ),
+        Index("ix_note_dost_proposals_owner_note", "owner_id", "note_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
+    note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
+    topic_id: Mapped[int] = mapped_column(ForeignKey("note_topics.id", ondelete="CASCADE"), index=True)
+    expected_version: Mapped[int] = mapped_column(Integer)
+    proposed_content: Mapped[dict] = mapped_column(JSON)
+    change_summary: Mapped[str] = mapped_column(String(500))
+    confirmation_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    resulting_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
