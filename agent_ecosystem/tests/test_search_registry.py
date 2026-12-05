@@ -7,6 +7,7 @@ from agent_ecosystem.search_registry import (
     MultiSearchProvider,
     SearchProviderConfigurationError,
     SearchProviderRegistry,
+    SearchRoutingConfig,
 )
 
 
@@ -87,3 +88,28 @@ def test_registry_rejects_duplicate_or_untrusted_provider_names():
         registry.register("../shell", FakeProvider())
     with pytest.raises(SearchProviderConfigurationError, match="not registered"):
         MultiSearchProvider(registry=registry, provider_order=("not-configured",))
+
+
+def test_search_routing_config_loads_toml_and_builds_registered_provider_router(tmp_path):
+    path = tmp_path / "research.toml"
+    path.write_text(
+        '[search]\\nproviders = ["wiki", "papers"]\\ntimeout_seconds = 8.5\\nmax_concurrency = 2\\n',
+        encoding="utf-8",
+    )
+    config = SearchRoutingConfig.from_toml(path)
+    registry = SearchProviderRegistry({
+        "wiki": FakeProvider(),
+        "papers": FakeProvider(),
+    })
+    router = config.build(registry)
+
+    assert router.provider_order == ("wiki", "papers")
+    assert router.timeout_seconds == 8.5
+
+
+def test_search_routing_config_rejects_unregistered_providers(tmp_path):
+    path = tmp_path / "research.toml"
+    path.write_text('[search]\\nproviders = ["not-registered"]\\n', encoding="utf-8")
+    config = SearchRoutingConfig.from_toml(path)
+    with pytest.raises(SearchProviderConfigurationError, match="not registered"):
+        config.build(SearchProviderRegistry())
