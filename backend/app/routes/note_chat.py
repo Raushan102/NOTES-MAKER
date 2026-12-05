@@ -12,7 +12,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
-from app.config import get_settings
 from app.db import get_user_db
 from app.errors import AIError
 from app.llm import prompts, retry
