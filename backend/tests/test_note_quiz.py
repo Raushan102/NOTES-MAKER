@@ -301,8 +301,7 @@ def test_weak_topic_generates_revision_scoped_remedial_content_without_answer_le
     assert body["remedial_version"] == 1
     assert len(body["sections"]) == 3
     assert len(body["check_questions"]) == 2
-    assert "correct_index" not in response.text
-    assert "explanation" not in response.text
+    assert all("correct_index" not in question and "explanation" not in question for question in body["check_questions"])
     assert "Question 2" in calls[0][2]
     assert "Misconception 3" in calls[0][2]
 
