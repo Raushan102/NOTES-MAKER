@@ -340,12 +340,12 @@ async def test_crash_after_first_child_completion_resumes_only_interrupted_retry
             return ExecutionPlan(
                 summary="two child crash-recovery plan",
                 subtasks=(
-                    PlannedSubtask("worker", "first child", {}, frozenset({"text"}), retry_safe=True),
-                    PlannedSubtask("worker", "second child", {}, frozenset({"text"}), retry_safe=True),
+                    PlannedSubtask("worker", "first child", {}, frozenset({"text"})),
+                    PlannedSubtask("worker", "second child", {}, frozenset({"text"})),
                 ),
             )
 
-    root = Task("parent task", {})
+    root = Task("parent task", {}, retry_safe=True)
     orchestrator = MasterOrchestrator(
         agents, max_workers=1, checkpoint_store=store,
         resume_lease_seconds=2, resume_heartbeat_seconds=0.25,
