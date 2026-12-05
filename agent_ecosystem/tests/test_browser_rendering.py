@@ -6,6 +6,7 @@ from agent_ecosystem.acquisition import (
     ResearchAcquisitionService,
 )
 from agent_ecosystem.browser_rendering import (
+    BrowserAcquisitionError,
     BrowserNetworkGateway,
     BrowserRenderLimits,
     BrowserSearchInteraction,
@@ -198,9 +199,9 @@ async def test_browser_search_interaction_rejects_post_and_cross_origin_forms():
         submit_selector="button",
     )
 
-    with pytest.raises(Exception, match="GET search forms only"):
+    with pytest.raises(BrowserAcquisitionError, match="GET search forms only"):
         await renderer._submit_public_get_search(FakePage(method="post"), interaction)
-    with pytest.raises(Exception, match="same origin"):
+    with pytest.raises(BrowserAcquisitionError, match="same origin"):
         await renderer._submit_public_get_search(
             FakePage(action="https://attacker.example/search"), interaction
         )
