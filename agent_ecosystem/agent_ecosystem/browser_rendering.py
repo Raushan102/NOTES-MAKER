@@ -175,7 +175,7 @@ class PlaywrightBrowserRenderer:
         if (current.scheme, current.hostname, current.port) != (
             target.scheme, target.hostname, target.port
         ):
-            raise BrowserAcquisitionError("Search form action must remain on the current page origin")
+            raise BrowserAcquisitionError("Search form action must remain on the same origin")
 
         submit = form_locator.locator(search.submit_selector)
         if await submit.count() != 1:
