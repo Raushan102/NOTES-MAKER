@@ -17,6 +17,7 @@ class ResearchSearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str = Field(min_length=2, max_length=1000)
     task_id: str = Field(min_length=1, max_length=64)
+    parent_task_id: str | None = Field(default=None, min_length=1, max_length=64)
     providers: list[str] = Field(default_factory=list, max_length=5)
     max_results: int = Field(default=8, ge=1, le=20)
 
@@ -100,6 +101,7 @@ def create_research_search_router(
                 provider_names=tuple(payload.providers) if payload.providers else None,
                 max_results=payload.max_results,
                 task_id=payload.task_id,
+                parent_task_id=payload.parent_task_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="Invalid provider selection") from exc
@@ -146,11 +148,11 @@ def create_research_search_router(
                 title=source.title,
                 publisher=source.publisher,
                 published_at=source.published_at,
-                content=source.content[:6000],
+                content=source.content[:3500],
                 content_sha256=source.content_sha256,
                 robots_status=source.robots_status.value,
                 terms_status=source.terms_status.value,
-                metadata={str(k)[:80]: str(v)[:500] for k, v in list(source.metadata.items())[:20]},
+                metadata={str(k)[:80]: str(v)[:200] for k, v in list(source.metadata.items())[:8]},
             ))
         return ResearchEvidenceResponse(results=results)
 
@@ -188,7 +190,7 @@ class RemoteResearchSearchClient:
         self._owns_client = client is None
 
     async def search(
-        self, query: str, *, task_id: str, providers: tuple[str, ...] = (), max_results: int = 8
+        self, query: str, *, task_id: str, parent_task_id: str | None = None, providers: tuple[str, ...] = (), max_results: int = 8
     ) -> dict[str, Any]:
         if not isinstance(query, str) or not 2 <= len(query.strip()) <= 1000:
             raise ValueError("Search query must contain 2 to 1000 characters")
@@ -203,7 +205,7 @@ class RemoteResearchSearchClient:
         response = await self._client.post(
             self.url,
             headers={"X-Research-Gateway-Token": self.service_token},
-            json={"query": query.strip(), "task_id": task_id, "providers": list(providers), "max_results": max_results},
+            json={"query": query.strip(), "task_id": task_id, "parent_task_id": parent_task_id, "providers": list(providers), "max_results": max_results},
         )
         response.raise_for_status()
         if len(response.content) > self.max_response_bytes:
@@ -288,10 +290,10 @@ class RemoteResearchSearchClient:
             if item["citation_id"] not in citation_ids:
                 raise ValueError("Research gateway returned evidence outside the requested set")
             safe_url = canonicalize_source_url(item["url"])
-            if len(item["content"]) > 6000 or not isinstance(item["metadata"], dict):
+            if len(item["content"]) > 3500 or not isinstance(item["metadata"], dict):
                 raise ValueError("Research gateway exceeded evidence field limits")
             normalized.append({**item, "url": safe_url, "metadata": {
-                str(k)[:80]: str(v)[:500] for k, v in list(item["metadata"].items())[:20]
+                str(k)[:80]: str(v)[:200] for k, v in list(item["metadata"].items())[:8]
             }})
         return {"results": normalized}
 
