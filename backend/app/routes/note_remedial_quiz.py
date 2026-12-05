@@ -214,11 +214,20 @@ def get_remedial_quiz_attempt(
     db: Session = Depends(get_user_db),
 ) -> dict[str, Any]:
     _owned_note(db, note_id, user["id"])
+    remedial = db.scalar(select(NoteTopicRemedialVersion).where(
+        NoteTopicRemedialVersion.note_id == note_id,
+        NoteTopicRemedialVersion.topic_id == topic_id,
+        NoteTopicRemedialVersion.owner_id == user["id"],
+        NoteTopicRemedialVersion.version == remedial_version,
+    ))
+    if remedial is None:
+        raise HTTPException(status_code=404, detail="Remedial quiz not found.")
     row = db.scalar(select(NoteRemedialQuizAttempt).where(
         NoteRemedialQuizAttempt.id == attempt_id,
         NoteRemedialQuizAttempt.owner_id == user["id"],
         NoteRemedialQuizAttempt.note_id == note_id,
         NoteRemedialQuizAttempt.topic_id == topic_id,
+        NoteRemedialQuizAttempt.source_content_version == remedial.source_content_version,
         NoteRemedialQuizAttempt.remedial_version == remedial_version,
     ))
     if row is None:
