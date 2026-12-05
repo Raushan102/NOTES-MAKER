@@ -1,9 +1,6 @@
 # Notes Maker backend
 
-The backend of an AI personal tutor demo for data structures and algorithms. A
-student pastes a syllabus and gets topics; for each topic they get short notes,
-an animated step-by-step lesson, a five-question quiz, remedial notes when they
-are weak, and a chat buddy called Dost.
+The backend for a private, subject-independent AI study-notes application. Each authenticated user can create separate subject notes, parse a syllabus into a hierarchy, generate versioned topic notes and quizzes, track reading and learning progress, practise across topics, receive remedial explanations, and chat with Dost.
 
 The animation steps are never written by the AI. They come from tracers: plain
 Python that runs the real algorithm and records every step (line number,
@@ -605,7 +602,6 @@ migration files in order in **Supabase Dashboard → SQL Editor**:
 9. `backend/migrations/009_private_note_quiz_answer_keys.sql`
 10. `backend/migrations/010_note_practice_tests.sql`
 11. `backend/migrations/011_note_remedial_quiz_attempts.sql`
-10. `backend/migrations/010_note_practice_tests.sql`
 
 These migrations create and secure the private-note tables, associate each
 content revision with the syllabus version under which it was created, harden
@@ -802,6 +798,8 @@ Example:
 - `GET /api/notes/{note_id}/performance` returns learning metrics for every topic and content revision in the note.
 - `GET /api/notes/{note_id}/topics/{topic_id}/performance` returns the selected topic's revision history; add `?content_version=2` to filter one revision.
 - Performance is kept separate for each content revision, so a newly generated quiz does not mix its results with an older quiz. Scores use the latest ten answers with the same recency weighting as the original learning rules. A topic is marked weak after at least three answers below the configured threshold, and mastered after at least five answers above the configured threshold.
+- `POST /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/submit` — server-grade the remedial quiz for that exact remedial revision. Explanations and correct answers are returned only after submission. An optional idempotency key makes retries safe.
+- `GET /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/attempts/{attempt_id}` — retrieve the authenticated owner's submitted remedial attempt.
 - `POST /api/notes/{note_id}/topics/{topic_id}/remedial/generate?content_version=1` generates focused remedial material only when that exact revision is marked weak. The generation uses the student's actual incorrect answers and saved subject/language instructions, then independently checks the two follow-up questions and reviews the material.
 - `GET /api/notes/{note_id}/topics/{topic_id}/remedial?content_version=1` retrieves the latest remedial revision for that topic content version.
 
@@ -848,7 +846,7 @@ position constraints for root and nested topics. Migration 005 adds durable
 owner-scoped generation jobs and replayable progress events with RLS. Migration 006
 adds owner-scoped quiz attempts and server-graded results with RLS. Migration 007
 adds per-revision performance aggregates and separately versioned remedial content.
-The backend checks migration level 10 before serving requests. Do not run these migrations against a live
+The backend checks migration level 11 before serving requests. Do not run these migrations against a live
 database until the schema has been reviewed and backed up.
 
 The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend is not connected to the private-note generation API yet.
