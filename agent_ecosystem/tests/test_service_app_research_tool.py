@@ -12,8 +12,8 @@ class FakeSearchClient:
     def __init__(self, *args, **kwargs):
         self.calls = []
 
-    async def search(self, query, *, providers=(), max_results=8):
-        self.calls.append((query, providers, max_results))
+    async def search(self, query, *, task_id, providers=(), max_results=8):
+        self.calls.append((query, task_id, providers, max_results))
         return {
             "results": [{
                 "citation_id": "a" * 16,
@@ -26,6 +26,15 @@ class FakeSearchClient:
             }],
             "provider_errors": {},
         }
+
+    async def fetch_evidence(self, task_id, citation_ids):
+        return {"results": [{
+            "citation_id": citation_ids[0],
+            "url": "https://arxiv.org/abs/1234.5678",
+            "title": "A paper", "publisher": "arXiv", "published_at": "2025-01-01",
+            "content": "Full stored abstract", "content_sha256": "b" * 64,
+            "robots_status": "allowed", "terms_status": "allowed", "metadata": {"provider": "arxiv"},
+        }]}
 
 
 @pytest.mark.asyncio
@@ -79,17 +88,31 @@ async def test_build_generation_bridge_registers_research_search_with_dual_grant
 
     tools = captured["runtime"]["worker_allowed_tools"]
     executor = captured["runtime"]["tool_executor"]
-    assert tools == frozenset({"research.search"})
+    assert tools == frozenset({"research.search", "research.fetch_evidence"})
     assert captured["bridge"]["allowed_tools"] == tools
 
     result = await executor.invoke(
         "research.search",
         {"query": "agent orchestration", "providers": ["arxiv"], "max_results": 1},
-        ToolGrant(role_tools=tools, task_tools=tools),
+        ToolGrant(role_tools=tools, task_tools=tools, task_id="task-a"),
     )
     assert result["results"][0]["citation_id"] == "a" * 16
     assert len(result["results"][0]["snippet"]) == 1200
-    assert fake_search.calls == [("agent orchestration", ("arxiv",), 1)]
+    assert fake_search.calls == [("agent orchestration", "task-a", ("arxiv",), 1)]
+
+    fetched = await executor.invoke(
+        "research.fetch_evidence",
+        {"citation_ids": ["a" * 16]},
+        ToolGrant(role_tools=tools, task_tools=tools, task_id="task-a"),
+    )
+    assert fetched["results"][0]["content"] == "Full stored abstract"
+
+    with pytest.raises(PermissionError, match="trusted task context"):
+        await executor.invoke(
+            "research.fetch_evidence",
+            {"citation_ids": ["a" * 16]},
+            ToolGrant(role_tools=tools, task_tools=tools),
+        )
 
     with pytest.raises(ValueError, match="provider selection"):
         await executor.invoke(
