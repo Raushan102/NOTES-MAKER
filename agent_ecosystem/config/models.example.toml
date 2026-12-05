@@ -9,7 +9,18 @@ allow_fallback = true
 [providers.fake]
 adapter = "fake"
 enabled = true
-api_key_env = ""
+
+[providers.backup]
+adapter = "fake"
+enabled = true
+
+# Example for a real provider adapter. Install the matching LangChain
+# integration and use the provider's documented model ID.
+# [providers.google]
+# adapter = "langchain"
+# model_provider = "google_genai"
+# api_key_env = "GOOGLE_API_KEY"
+# enabled = true
 
 [models.demo_reasoning]
 provider = "fake"
@@ -19,18 +30,26 @@ context_window = 32000
 enabled = true
 cost_tier = "free"
 
+[models.demo_backup]
+provider = "backup"
+model_id = "replace-with-backup-provider-model-id"
+capabilities = ["text", "reasoning", "structured_output"]
+context_window = 16000
+enabled = true
+cost_tier = "low"
+
 [roles.general]
 preferred = ["demo_reasoning"]
-fallback = []
+fallback = ["demo_backup"]
 
 [roles.planner]
 preferred = ["demo_reasoning"]
-fallback = []
+fallback = ["demo_backup"]
 
 [roles.worker]
 preferred = ["demo_reasoning"]
-fallback = []
+fallback = ["demo_backup"]
 
 [roles.verifier]
 preferred = ["demo_reasoning"]
-fallback = []
+fallback = ["demo_backup"]
