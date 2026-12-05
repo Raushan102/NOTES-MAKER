@@ -30,6 +30,7 @@ CREATE INDEX IF NOT EXISTS ix_note_dost_proposals_owner_note
 
 ALTER TABLE public.note_dost_edit_proposals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.note_dost_edit_proposals FORCE ROW LEVEL SECURITY;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.note_dost_edit_proposals TO authenticated;
 
 DROP POLICY IF EXISTS note_dost_proposals_owner_select ON public.note_dost_edit_proposals;
 CREATE POLICY note_dost_proposals_owner_select
