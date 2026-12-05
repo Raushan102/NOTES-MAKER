@@ -51,7 +51,8 @@ class BaseAgent:
             }, ensure_ascii=False)},
         ]
         definitions = ()
-        if available and self.tool_executor is not None:
+        tool_mode = self.tool_executor is not None and bool(self.allowed_tools)
+        if tool_mode:
             definitions = self.tool_executor.definitions(available)
             tool_catalog = [
                 {"name": item.name, "description": item.description, "risk": item.risk}
@@ -74,7 +75,7 @@ class BaseAgent:
                 required_capabilities=self.model_capabilities,
             ))
             raw = response.content
-            if not definitions:
+            if not tool_mode:
                 return {
                     "content": raw,
                     "provider": response.provider,
