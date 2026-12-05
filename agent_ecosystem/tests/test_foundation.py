@@ -218,3 +218,82 @@ async def test_worker_reassignment_never_uses_role_without_required_tool_grant()
 
     assert isinstance(report, FailureReport)
     assert calls == ["primary"]
+
+
+def test_failure_intelligence_recommends_context_chunking_without_replaying_task():
+    from agent_ecosystem.recovery import FailureIntelligenceEngine, RecoveryAction
+
+    engine = FailureIntelligenceEngine()
+    task = Task(goal="summarize a large document", input={"document": "..."})
+    plan = engine.plan(
+        task,
+        RuntimeError("maximum context length exceeded"),
+        available_tools=frozenset({"document.extract"}),
+        supports_context_chunking=True,
+    )
+
+    assert plan.actions == (RecoveryAction.CHUNK_CONTEXT,)
+    assert plan.requires_replanning is True
+    assert plan.may_reexecute_original_task is False
+
+
+def test_failure_intelligence_only_repairs_invalid_output_when_repairer_is_available():
+    from agent_ecosystem.recovery import FailureIntelligenceEngine, RecoveryAction
+
+    engine = FailureIntelligenceEngine()
+    task = Task(goal="produce structured JSON", input={})
+    plan = engine.plan(
+        task,
+        ValueError("invalid JSON schema validation"),
+        output_repair_available=True,
+    )
+
+    assert plan.actions == (RecoveryAction.REPAIR_OUTPUT,)
+    assert plan.may_reexecute_original_task is False
+
+
+def test_failure_intelligence_never_retries_non_retry_safe_task():
+    from agent_ecosystem.recovery import FailureIntelligenceEngine, RecoveryAction
+
+    engine = FailureIntelligenceEngine()
+    task = Task(goal="perform external action", input={}, retry_safe=False)
+    plan = engine.plan(
+        task,
+        TimeoutError("worker timed out"),
+        compatible_alternate_worker=True,
+    )
+
+    assert RecoveryAction.MANUAL_REVIEW in plan.actions
+    assert RecoveryAction.REASSIGN_WORKER not in plan.actions
+    assert plan.may_reexecute_original_task is False
+
+
+def test_failure_intelligence_selects_approved_alternate_tool_for_tool_failure():
+    from agent_ecosystem.recovery import FailureIntelligenceEngine, RecoveryAction
+
+    engine = FailureIntelligenceEngine()
+    task = Task(
+        goal="retrieve a source",
+        input={},
+        allowed_tools=frozenset({"research.search", "research.wikipedia"}),
+        retry_safe=True,
+    )
+    plan = engine.plan(
+        task,
+        RuntimeError("tool failure: search provider unavailable"),
+        available_tools=frozenset({"research.wikipedia"}),
+    )
+
+    assert plan.actions == (RecoveryAction.ALTERNATE_TOOL,)
+    assert plan.selected_tool == "research.wikipedia"
+
+
+def test_failure_intelligence_returns_manual_review_for_unknown_failure():
+    from agent_ecosystem.recovery import FailureIntelligenceEngine, RecoveryAction
+
+    plan = FailureIntelligenceEngine().plan(
+        Task(goal="unknown task", input={}),
+        RuntimeError("unexpected condition"),
+    )
+
+    assert plan.actions == (RecoveryAction.MANUAL_REVIEW,)
