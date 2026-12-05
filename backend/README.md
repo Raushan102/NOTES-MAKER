@@ -726,6 +726,7 @@ The backend parses the syllabus into a hierarchy. Topics are created with `pendi
 - `GET /api/notes/{note_id}/syllabus-versions` — version summaries.
 - `GET /api/notes/{note_id}/syllabus-versions/{version}` — original source text and saved instruction snapshot.
 - `GET /api/notes/{note_id}/topics/{topic_id}` — one topic and its current content.
+- `GET /api/notes/{note_id}/topics/{topic_id}/lesson` — build a guided, subject-neutral lesson from the current approved content revision. Sections become ordered learning steps; questions are returned without answer keys. Add `?content_version=1` to open a historical lesson revision.
 - `GET /api/notes/{note_id}/topics/{topic_id}/versions` — content revision history.
 
 ### Save a topic revision
