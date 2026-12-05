@@ -51,6 +51,7 @@ def submit_remedial_quiz(
     topic_id: int,
     remedial_version: int,
     payload: NoteRemedialQuizAttemptCreate,
+    content_version: int | None = Query(default=None, ge=1),
     user: dict = Depends(get_current_user),
     db: Session = Depends(get_user_db),
 ) -> dict[str, Any]:
@@ -60,14 +61,16 @@ def submit_remedial_quiz(
     ))
     if topic is None:
         raise HTTPException(status_code=404, detail="Topic not found.")
+    selected_content_version = content_version or topic.content_version
     remedial = db.scalar(select(NoteTopicRemedialVersion).where(
         NoteTopicRemedialVersion.note_id == note_id,
         NoteTopicRemedialVersion.topic_id == topic_id,
         NoteTopicRemedialVersion.owner_id == user["id"],
+        NoteTopicRemedialVersion.source_content_version == selected_content_version,
         NoteTopicRemedialVersion.version == remedial_version,
     ))
     if remedial is None:
-        raise HTTPException(status_code=404, detail="Remedial quiz not found.")
+        raise HTTPException(status_code=404, detail="Remedial quiz not found for this content revision.")
 
     if payload.idempotency_key is not None:
         existing = db.scalar(select(NoteRemedialQuizAttempt).where(
@@ -170,6 +173,7 @@ def list_remedial_quiz_attempts(
     note_id: int,
     topic_id: int,
     remedial_version: int,
+    content_version: int | None = Query(default=None, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
     user: dict = Depends(get_current_user),
     db: Session = Depends(get_user_db),
@@ -181,14 +185,21 @@ def list_remedial_quiz_attempts(
     ))
     if topic is None:
         raise HTTPException(status_code=404, detail="Topic not found.")
+    topic_row = db.scalar(select(NoteTopic).where(
+        NoteTopic.id == topic_id, NoteTopic.note_id == note_id
+    ))
+    if topic_row is None:
+        raise HTTPException(status_code=404, detail="Topic not found.")
+    selected_content_version = content_version or topic_row.content_version
     remedial = db.scalar(select(NoteTopicRemedialVersion).where(
         NoteTopicRemedialVersion.note_id == note_id,
         NoteTopicRemedialVersion.topic_id == topic_id,
         NoteTopicRemedialVersion.owner_id == user["id"],
+        NoteTopicRemedialVersion.source_content_version == selected_content_version,
         NoteTopicRemedialVersion.version == remedial_version,
     ))
     if remedial is None:
-        raise HTTPException(status_code=404, detail="Remedial quiz not found.")
+        raise HTTPException(status_code=404, detail="Remedial quiz not found for this content revision.")
     rows = db.scalars(
         select(NoteRemedialQuizAttempt)
         .where(
@@ -210,18 +221,26 @@ def get_remedial_quiz_attempt(
     topic_id: int,
     remedial_version: int,
     attempt_id: int,
+    content_version: int | None = Query(default=None, ge=1),
     user: dict = Depends(get_current_user),
     db: Session = Depends(get_user_db),
 ) -> dict[str, Any]:
     _owned_note(db, note_id, user["id"])
+    topic = db.scalar(select(NoteTopic).where(
+        NoteTopic.id == topic_id, NoteTopic.note_id == note_id
+    ))
+    if topic is None:
+        raise HTTPException(status_code=404, detail="Topic not found.")
+    selected_content_version = content_version or topic.content_version
     remedial = db.scalar(select(NoteTopicRemedialVersion).where(
         NoteTopicRemedialVersion.note_id == note_id,
         NoteTopicRemedialVersion.topic_id == topic_id,
         NoteTopicRemedialVersion.owner_id == user["id"],
+        NoteTopicRemedialVersion.source_content_version == selected_content_version,
         NoteTopicRemedialVersion.version == remedial_version,
     ))
     if remedial is None:
-        raise HTTPException(status_code=404, detail="Remedial quiz not found.")
+        raise HTTPException(status_code=404, detail="Remedial quiz not found for this content revision.")
     row = db.scalar(select(NoteRemedialQuizAttempt).where(
         NoteRemedialQuizAttempt.id == attempt_id,
         NoteRemedialQuizAttempt.owner_id == user["id"],
