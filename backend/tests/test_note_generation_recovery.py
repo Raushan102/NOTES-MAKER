@@ -109,7 +109,7 @@ def test_failure_after_committed_ecosystem_save_reconciles_job_as_completed():
             stable_key="dda-line-algorithm",
             title="DDA Line Algorithm",
             generation_status="completed",
-            content_version=1,
+            content_version=2,
         )
         db.add_all([syllabus, topic])
         db.flush()
@@ -137,6 +137,17 @@ def test_failure_after_committed_ecosystem_save_reconciles_job_as_completed():
             changed_by=OWNER,
         )
         db.add(revision)
+        db.add(NoteTopicContentVersion(
+            note_id=note.id,
+            topic_id=topic.id,
+            syllabus_version_id=syllabus.id,
+            version=2,
+            content={"notes": {"title": "User's later edit"}},
+            change_source="user",
+            change_summary="User edited the topic after generation",
+            instructions_snapshot={},
+            changed_by=OWNER,
+        ))
         job_id = job.id
         db.commit()
 
