@@ -32,3 +32,8 @@ The application adapter receives:
 - Contract tests use a fake application adapter and fake model providers.
 - Backend tests can run with the ecosystem disabled or replaced by a deterministic fake.
 - Real provider and end-to-end generation tests are opt-in and use a dedicated test note/user.
+
+
+## Implemented API adapter
+
+`NotesMakerAPIClient` uses the user's bearer token on each request and calls only authenticated REST endpoints. The adapter can read the note, note structure, topic, and submit a topic content revision with `expected_version`. It never accesses SQLAlchemy, Supabase tables, or the database directly. A version conflict is surfaced to the caller rather than overwritten. The application-side generation service remains unchanged until a separate integration change wires the ecosystem into its job lifecycle.
