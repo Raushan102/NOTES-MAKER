@@ -104,3 +104,12 @@ async def test_runtime_fails_if_verifier_rejects_after_revision_budget():
 
     assert isinstance(result, FailureReport)
     assert task.status == TaskStatus.FAILED
+
+
+def test_runtime_parser_accepts_fenced_and_prefaced_json_objects():
+    assert AgentRuntime._parse_json_object(
+        'The result is below:\n\x60\x60\x60json\n{"approved": true, "issues": []}\n\x60\x60\x60'
+    ) == {"approved": True, "issues": []}
+    assert AgentRuntime._parse_json_object(
+        'Final answer: {"content": {"title": "DDA"}}\nSource: example'
+    ) == {"content": {"title": "DDA"}}

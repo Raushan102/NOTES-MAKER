@@ -204,13 +204,53 @@ class AgentRuntime:
 
     @staticmethod
     def _parse_json_object(value: str) -> dict[str, Any]:
+        """Parse a JSON object from strict JSON or a fenced/prefaced model response."""
+        if not isinstance(value, str):
+            raise RuntimeSynthesisError("Agent role returned a non-text JSON response")
+        candidate = value.strip()
+        fenced = re.search(r"\x60\x60\x60(?:json)?\s*(.*?)\s*\x60\x60\x60", candidate, re.IGNORECASE | re.DOTALL)
+        if fenced:
+            candidate = fenced.group(1).strip()
         try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError as exc:
-            raise RuntimeSynthesisError("Agent role returned invalid JSON") from exc
-        if not isinstance(parsed, dict):
-            raise RuntimeSynthesisError("Agent role JSON output must be an object")
-        return parsed
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return parsed
+
+        # Some providers prepend a short sentence or append a citation note.
+        # Extract exactly one balanced object while respecting quoted braces.
+        start = candidate.find("{")
+        while start >= 0:
+            depth = 0
+            in_string = False
+            escaped = False
+            for index in range(start, len(candidate)):
+                char = candidate[index]
+                if in_string:
+                    if escaped:
+                        escaped = False
+                    elif char == chr(92):
+                        escaped = True
+                    elif char == '"':
+                        in_string = False
+                    continue
+                if char == '"':
+                    in_string = True
+                elif char == "{":
+                    depth += 1
+                elif char == "}":
+                    depth -= 1
+                    if depth == 0:
+                        try:
+                            parsed = json.loads(candidate[start:index + 1])
+                        except json.JSONDecodeError:
+                            break
+                        if isinstance(parsed, dict):
+                            return parsed
+                        break
+            start = candidate.find("{", start + 1)
+        raise RuntimeSynthesisError("Agent role returned invalid JSON")
 
 
 def build_default_agent_runtime(
