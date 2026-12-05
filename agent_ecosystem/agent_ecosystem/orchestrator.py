@@ -9,6 +9,7 @@ from typing import Any, Sequence
 from .agents import AgentRegistry, AgentRole
 from .checkpoints import CheckpointStore
 from .recovery import (FailureAttempt, FailureIntelligenceEngine, FailureKind, FailureReport, RecoveryAction, classify_failure, safe_error_message)
+from .recovery_handlers import RecoveryContext, RecoveryHandlerRegistry
 from .tasks import Task, TaskStatus
 
 
@@ -37,6 +38,7 @@ class MasterOrchestrator:
         resume_lease_seconds: int = 300,
         resume_heartbeat_seconds: float | None = None,
         max_recovery_actions: int | None = None,
+        recovery_handlers: RecoveryHandlerRegistry | None = None,
     ) -> None:
         if max_workers < 1:
             raise ValueError("max_workers must be at least 1")
@@ -54,6 +56,7 @@ class MasterOrchestrator:
             raise ValueError("max_recovery_actions cannot be negative")
         self.max_recovery_actions = recovery_budget
         self.failure_intelligence = FailureIntelligenceEngine()
+        self.recovery_handlers = recovery_handlers or RecoveryHandlerRegistry()
         self.agents = agents
         self.max_workers = max_workers
         self.max_retries = max_retries
@@ -290,10 +293,17 @@ class MasterOrchestrator:
                     role.name for role in self.agents.list_roles()
                     if role.name != current_role
                 ]
+                recovery_tools = self.recovery_handlers.available_alternate_tools(
+                    role.allowed_tools, task.allowed_tools
+                )
                 recovery_plan = self.failure_intelligence.plan(
                     task,
                     exc,
+                    available_tools=recovery_tools,
                     compatible_alternate_worker=bool(replacements),
+                    model_fallback_available=self.recovery_handlers.has(RecoveryAction.ROUTE_FALLBACK),
+                    output_repair_available=self.recovery_handlers.has(RecoveryAction.REPAIR_OUTPUT),
+                    supports_context_chunking=self.recovery_handlers.has(RecoveryAction.CHUNK_CONTEXT),
                 )
                 proposed = recovery_plan.actions[0]
                 action = proposed
@@ -315,10 +325,91 @@ class MasterOrchestrator:
                     # condition that same-worker backoff can solve.
                     if not task.retry_safe or other_registered_roles:
                         action = RecoveryAction.MANUAL_REVIEW
+                elif proposed in {
+                    RecoveryAction.CHUNK_CONTEXT,
+                    RecoveryAction.REPAIR_OUTPUT,
+                    RecoveryAction.ALTERNATE_TOOL,
+                    RecoveryAction.ROUTE_FALLBACK,
+                }:
+                    if not self.recovery_handlers.has(proposed):
+                        action = RecoveryAction.MANUAL_REVIEW
+                    elif proposed == RecoveryAction.ALTERNATE_TOOL:
+                        selected = recovery_plan.selected_tool
+                        if (
+                            not selected
+                            or selected not in role.allowed_tools
+                            or selected not in task.allowed_tools
+                            or selected not in recovery_tools
+                        ):
+                            action = RecoveryAction.MANUAL_REVIEW
+                        else:
+                            context = RecoveryContext(task, current_role, exc, recovery_plan)
+                            try:
+                                recovered_output = await self.recovery_handlers.invoke_alternate_tool(
+                                    selected, context
+                                )
+                                task.output = recovered_output
+                                task.status = TaskStatus.COMPLETED
+                                task.errors.append({
+                                    "component": "recovery_handler",
+                                    "kind": kind.value,
+                                    "message": "Task recovered using an already-granted alternate tool",
+                                    "recovery_action": proposed.value,
+                                    "selected_alternate_tool": selected,
+                                    "recovery_attempt": recovery_actions_used + 1,
+                                    "recovery_budget": self.max_recovery_actions,
+                                })
+                                self._checkpoint(task)
+                                return recovered_output, failures
+                            except Exception as handler_error:
+                                exc = handler_error
+                                kind = classify_failure(handler_error)
+                                action = RecoveryAction.MANUAL_REVIEW
+                    else:
+                        context = RecoveryContext(task, current_role, exc, recovery_plan)
+                        try:
+                            handler_result = await self.recovery_handlers.invoke(proposed, context)
+                            if proposed == RecoveryAction.CHUNK_CONTEXT:
+                                child_assignments = getattr(handler_result, "assignments", None)
+                                if not isinstance(child_assignments, (list, tuple)) or not child_assignments:
+                                    raise ValueError("Chunk handler must return non-empty WorkerAssignment objects")
+                                for child in child_assignments:
+                                    if not isinstance(child, WorkerAssignment):
+                                        raise TypeError("Chunk handler returned an untrusted assignment type")
+                                    if child.task.parent_task_id != task.task_id:
+                                        raise ValueError("Chunk child must reference the failed task as parent")
+                                    if not child.task.allowed_tools.issubset(task.allowed_tools):
+                                        raise PermissionError("Chunk child attempted to expand task tool grants")
+                                    child_role = self.agents.get(child.role)
+                                    if not self._supports(child_role, child.task):
+                                        raise PermissionError("Chunk child role lacks required capabilities or tool grants")
+                                child_results = await self.execute(child_assignments)
+                                if isinstance(child_results, FailureReport):
+                                    raise RuntimeError("One or more context chunks failed")
+                                recovered_output = child_results
+                            else:
+                                recovered_output = getattr(handler_result, "output", handler_result)
+                                if proposed == RecoveryAction.REPAIR_OUTPUT and not self.recovery_handlers.validate_output(
+                                    proposed, recovered_output
+                                ):
+                                    raise ValueError("Repaired output failed the registered strict output validator")
+                            task.output = recovered_output
+                            task.status = TaskStatus.COMPLETED
+                            task.errors.append({
+                                "component": "recovery_handler",
+                                "kind": kind.value,
+                                "message": "Task recovered by a registered trusted handler",
+                                "recovery_action": proposed.value,
+                                "recovery_attempt": recovery_actions_used + 1,
+                                "recovery_budget": self.max_recovery_actions,
+                            })
+                            self._checkpoint(task)
+                            return recovered_output, failures
+                        except Exception as handler_error:
+                            exc = handler_error
+                            kind = classify_failure(handler_error)
+                            action = RecoveryAction.MANUAL_REVIEW
                 else:
-                    # Chunking, repair, alternate-tool execution and model routing
-                    # require registered recovery handlers or provider-router
-                    # integration. Never pretend that a recommendation ran.
                     action = RecoveryAction.MANUAL_REVIEW
 
                 failures.append(FailureAttempt(
