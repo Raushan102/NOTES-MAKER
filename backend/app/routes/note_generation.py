@@ -88,7 +88,29 @@ async def generate_note_topic(
 
     force = bool(payload and payload.force)
     if topic.generation_status in ("queued", "generating"):
-        raise HTTPException(status_code=409, detail="Generation is already running for this topic.")
+        active_job = db.scalar(
+            select(NoteGenerationJob)
+            .where(
+                NoteGenerationJob.owner_id == user["id"],
+                NoteGenerationJob.note_id == note_id,
+                NoteGenerationJob.topic_id == topic_id,
+                NoteGenerationJob.status.in_(("queued", "generating")),
+            )
+            .order_by(NoteGenerationJob.created_at.desc())
+            .limit(1)
+        )
+        if active_job is not None:
+            response.status_code = status.HTTP_202_ACCEPTED
+            return {
+                "id": active_job.id,
+                "note_id": note_id,
+                "topic_id": topic_id,
+                "status": active_job.status,
+                "stage": active_job.stage,
+                "progress": active_job.progress,
+                "error": active_job.error,
+            }
+        raise HTTPException(status_code=409, detail="The topic is marked as generating but has no active job.")
 
     if topic.content_version > 0 and topic.generation_status == "completed" and not force:
         response.status_code = status.HTTP_200_OK
@@ -140,9 +162,31 @@ async def generate_note_topic(
         db.refresh(job)
     except IntegrityError as exc:
         db.rollback()
+        active_job = db.scalar(
+            select(NoteGenerationJob)
+            .where(
+                NoteGenerationJob.owner_id == user["id"],
+                NoteGenerationJob.note_id == note_id,
+                NoteGenerationJob.topic_id == topic_id,
+                NoteGenerationJob.status.in_(("queued", "generating")),
+            )
+            .order_by(NoteGenerationJob.created_at.desc())
+            .limit(1)
+        )
+        if active_job is not None:
+            response.status_code = status.HTTP_202_ACCEPTED
+            return {
+                "id": active_job.id,
+                "note_id": note_id,
+                "topic_id": topic_id,
+                "status": active_job.status,
+                "stage": active_job.stage,
+                "progress": active_job.progress,
+                "error": active_job.error,
+            }
         raise HTTPException(
             status_code=409,
-            detail="A generation job is already active for this topic. Check its status before retrying.",
+            detail="A generation job conflicts with the current topic state. Refresh and retry.",
         ) from exc
 
     schedule_note_generation_job(job.id, user["id"])
