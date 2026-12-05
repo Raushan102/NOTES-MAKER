@@ -638,6 +638,7 @@ class NoteDostEditProposal(Base):
             name="ck_note_dost_proposal_status",
         ),
         Index("ix_note_dost_proposals_owner_note", "owner_id", "note_id", "created_at"),
+        {"schema": "private"},
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
