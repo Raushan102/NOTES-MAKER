@@ -17,6 +17,7 @@ class BaseAgent:
     model_router: ModelRouter
     system_instruction: str
     capabilities: frozenset[str] = frozenset({"text"})
+    model_capabilities: frozenset[str] = frozenset({"text"})
     allowed_tools: frozenset[str] = frozenset()
 
     async def run(self, task: Task) -> dict[str, object]:
@@ -39,7 +40,7 @@ class BaseAgent:
                 },
                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
             ],
-            required_capabilities=frozenset({"text"}),
+            required_capabilities=self.model_capabilities,
         ))
         return {
             "content": response.content,
