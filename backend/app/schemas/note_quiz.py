@@ -4,13 +4,13 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 
 class NoteQuizAttemptCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    answers: dict[str, int] = Field(min_length=1, max_length=100)
+    answers: dict[str, StrictInt] = Field(min_length=1, max_length=100)
     content_version: int | None = Field(default=None, ge=1)
     idempotency_key: UUID | None = None
 
@@ -44,7 +44,7 @@ class NoteQuizAttemptOut(BaseModel):
     score: int
     total_questions: int
     percentage: float
-    answers: dict[str, int]
+    answers: dict[str, StrictInt]
     results: list[NoteQuizQuestionResult]
     created_at: datetime
 
@@ -52,7 +52,7 @@ class NoteQuizAttemptOut(BaseModel):
 class NoteRemedialQuizAttemptCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    answers: dict[str, int] = Field(min_length=1, max_length=20)
+    answers: dict[str, StrictInt] = Field(min_length=1, max_length=20)
     idempotency_key: UUID | None = None
 
     @field_validator("answers")
