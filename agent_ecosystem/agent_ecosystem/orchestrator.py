@@ -1,12 +1,12 @@
-"""Minimal bounded-concurrency orchestrator with explicit task diagnostics."""
+"""Bounded-concurrency orchestration with policy-checked worker recovery."""
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
 from typing import Any, Sequence
 
-from .agents import AgentRegistry
-from .recovery import FailureAttempt, FailureReport, classify_failure, safe_error_message
+from .agents import AgentRegistry, AgentRole
+from .recovery import FailureAttempt, FailureKind, FailureReport, classify_failure, safe_error_message
 from .tasks import Task, TaskStatus
 
 
@@ -17,26 +17,112 @@ class WorkerAssignment:
 
 
 class MasterOrchestrator:
-    def __init__(self, agents: AgentRegistry, max_workers: int = 4) -> None:
+    """Dispatch trusted roles and recover only explicitly retry-safe tasks."""
+
+    _TRANSIENT_FAILURES = {
+        FailureKind.RATE_LIMIT,
+        FailureKind.TIMEOUT,
+        FailureKind.PROVIDER_UNAVAILABLE,
+    }
+
+    def __init__(
+        self,
+        agents: AgentRegistry,
+        max_workers: int = 4,
+        max_retries: int = 1,
+        retry_backoff_seconds: float = 0.0,
+    ) -> None:
         if max_workers < 1:
             raise ValueError("max_workers must be at least 1")
+        if max_retries < 0:
+            raise ValueError("max_retries cannot be negative")
+        if retry_backoff_seconds < 0:
+            raise ValueError("retry_backoff_seconds cannot be negative")
         self.agents = agents
         self.max_workers = max_workers
+        self.max_retries = max_retries
+        self.retry_backoff_seconds = retry_backoff_seconds
         self._semaphore = asyncio.Semaphore(max_workers)
 
-    async def _run_one(self, assignment: WorkerAssignment) -> Any:
-        role = self.agents.get(assignment.role)
-        missing = assignment.task.required_capabilities - role.capabilities
-        if missing:
-            raise ValueError(f"Role '{role.name}' lacks capabilities: {sorted(missing)}")
-        if not assignment.task.allowed_tools.issubset(role.allowed_tools):
-            raise PermissionError("Task requests tools not granted to the assigned role")
-        async with self._semaphore:
-            assignment.task.status = TaskStatus.RUNNING
-            result = await role.handler(assignment.task)
-            assignment.task.output = result
-            assignment.task.status = TaskStatus.COMPLETED
-            return result
+    @staticmethod
+    def _supports(role: AgentRole, task: Task) -> bool:
+        return (
+            task.required_capabilities.issubset(role.capabilities)
+            and task.allowed_tools.issubset(role.allowed_tools)
+        )
+
+    def _replacement_roles(self, task: Task, current_role: str) -> list[str]:
+        return [
+            role.name
+            for role in self.agents.list_roles()
+            if role.name != current_role and self._supports(role, task)
+        ]
+
+    async def _run_one(self, assignment: WorkerAssignment) -> tuple[Any, list[FailureAttempt]]:
+        task = assignment.task
+        current_role = assignment.role
+        failures: list[FailureAttempt] = []
+        tried_roles: set[str] = set()
+
+        for attempt_number in range(self.max_retries + 1):
+            role = self.agents.get(current_role)
+            if not self._supports(role, task):
+                raise PermissionError(
+                    f"Role '{role.name}' lacks required capabilities or task tool grants"
+                )
+            tried_roles.add(current_role)
+            try:
+                async with self._semaphore:
+                    task.status = TaskStatus.RUNNING
+                    result = await role.handler(task)
+                task.output = result
+                task.status = TaskStatus.COMPLETED
+                task.errors.extend({
+                    "component": item.component,
+                    "kind": item.kind.value,
+                    "message": item.message,
+                    "recovery_action": item.recovery_action,
+                } for item in failures)
+                return result, failures
+            except Exception as exc:
+                kind = classify_failure(exc)
+                failures.append(FailureAttempt(
+                    component=current_role,
+                    kind=kind,
+                    message=safe_error_message(exc),
+                    recovery_action=self._suggest_recovery(kind),
+                    recoverable=kind in self._TRANSIENT_FAILURES,
+                ))
+                task.errors.append({
+                    "component": current_role,
+                    "kind": kind.value,
+                    "message": safe_error_message(exc),
+                    "recovery_action": self._suggest_recovery(kind),
+                })
+
+                # Retrying a handler may repeat side effects. Require an explicit
+                # idempotency/retry-safety declaration on the task contract.
+                if (
+                    not task.retry_safe
+                    or kind not in self._TRANSIENT_FAILURES
+                    or attempt_number >= self.max_retries
+                ):
+                    task.status = TaskStatus.FAILED
+                    raise
+
+                if self.retry_backoff_seconds:
+                    await asyncio.sleep(self.retry_backoff_seconds * (2 ** attempt_number))
+
+                replacements = [
+                    name for name in self._replacement_roles(task, current_role)
+                    if name not in tried_roles
+                ]
+                # Prefer another compatible registered worker. If none exists,
+                # retry the same trusted role (still under the task's retry-safe flag).
+                current_role = replacements[0] if replacements else assignment.role
+
+        task.status = TaskStatus.FAILED
+        raise RuntimeError("Worker recovery exhausted without a result")
 
     async def execute(self, assignments: Sequence[WorkerAssignment]) -> list[Any] | FailureReport:
         results: list[Any] = [None] * len(assignments)
@@ -44,25 +130,43 @@ class MasterOrchestrator:
 
         async def run_index(index: int, assignment: WorkerAssignment) -> None:
             try:
-                results[index] = await self._run_one(assignment)
+                results[index], recovered = await self._run_one(assignment)
+                failures.extend(recovered)
             except Exception as exc:
                 assignment.task.status = TaskStatus.FAILED
                 kind = classify_failure(exc)
-                failures.append(FailureAttempt(
-                    component=assignment.role,
-                    kind=kind,
-                    message=safe_error_message(exc),
-                    recovery_action=self._suggest_recovery(kind),
-                    recoverable=kind not in {kind.INVALID_CREDENTIALS, kind.PERMISSION_DENIED},
-                ))
+                # _run_one records detailed worker attempts on the task. Preserve
+                # those exact attempts in the aggregate report.
+                recorded = assignment.task.errors
+                if recorded:
+                    for item in recorded:
+                        failures.append(FailureAttempt(
+                            component=str(item["component"]),
+                            kind=FailureKind(item["kind"]),
+                            message=str(item["message"]),
+                            recovery_action=item.get("recovery_action"),
+                            recoverable=FailureKind(item["kind"]) in self._TRANSIENT_FAILURES,
+                        ))
+                else:
+                    failures.append(FailureAttempt(
+                        component=assignment.role,
+                        kind=kind,
+                        message=safe_error_message(exc),
+                        recovery_action=self._suggest_recovery(kind),
+                        recoverable=kind in self._TRANSIENT_FAILURES,
+                    ))
 
         await asyncio.gather(*(run_index(i, item) for i, item in enumerate(assignments)))
-        if failures:
+        failed_tasks = [item.task for item in assignments if item.task.status == TaskStatus.FAILED]
+        if failed_tasks:
             return FailureReport(
-                task_id=assignments[0].task.parent_task_id or assignments[0].task.task_id if assignments else "empty",
-                summary=f"{len(failures)} of {len(assignments)} worker assignments failed",
+                task_id=failed_tasks[0].parent_task_id or failed_tasks[0].task_id,
+                summary=f"{len(failed_tasks)} of {len(assignments)} worker assignments failed",
                 attempts=failures,
-                next_steps=["Review each failure and retry only after applying its classified recovery action."],
+                next_steps=[
+                    "Review worker diagnostics. Only transient failures on tasks marked retry_safe are retried automatically.",
+                    "Correct permanent configuration or permission errors before resubmitting the task.",
+                ],
             )
         return results
 
@@ -93,21 +197,21 @@ class MasterOrchestrator:
                     kind=kind,
                     message=safe_error_message(exc),
                     recovery_action=self._suggest_recovery(kind),
-                    recoverable=kind not in {kind.INVALID_CREDENTIALS, kind.PERMISSION_DENIED},
+                    recoverable=kind in self._TRANSIENT_FAILURES,
                 )],
                 next_steps=["Inspect the diagnostic and correct the plan/provider configuration before retrying."],
             )
 
     @staticmethod
-    def _suggest_recovery(kind: Any) -> str:
+    def _suggest_recovery(kind: FailureKind) -> str:
         return {
-            kind.RATE_LIMIT: "cool down provider and route to a compatible fallback",
-            kind.TIMEOUT: "retry with bounded backoff, then use a compatible fallback",
-            kind.PROVIDER_UNAVAILABLE: "mark provider unhealthy and select a compatible fallback",
-            kind.INVALID_CREDENTIALS: "stop retries and correct the provider credential configuration",
-            kind.CONTEXT_LIMIT: "replan into smaller context-safe subtasks",
-            kind.PERMISSION_DENIED: "stop and review the role/task permission grants",
-            kind.INVALID_OUTPUT: "validate and request a constrained output repair",
-            kind.TOOL_FAILURE: "retry only if transient or select an approved alternate tool",
-            kind.UNKNOWN: "inspect diagnostics before retrying",
+            FailureKind.RATE_LIMIT: "cool down provider and route to a compatible fallback",
+            FailureKind.TIMEOUT: "retry safely with bounded backoff or reassign to a compatible worker",
+            FailureKind.PROVIDER_UNAVAILABLE: "mark provider unhealthy and select a compatible fallback",
+            FailureKind.INVALID_CREDENTIALS: "stop retries and correct the provider credential configuration",
+            FailureKind.CONTEXT_LIMIT: "replan into smaller context-safe subtasks",
+            FailureKind.PERMISSION_DENIED: "stop and review the role/task permission grants",
+            FailureKind.INVALID_OUTPUT: "validate and request a constrained output repair",
+            FailureKind.TOOL_FAILURE: "retry only if transient or select an approved alternate tool",
+            FailureKind.UNKNOWN: "inspect diagnostics before retrying",
         }[kind]
