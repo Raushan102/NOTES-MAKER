@@ -184,7 +184,13 @@ class PlaywrightBrowserRenderer:
         submit = form_locator.locator(search.submit_selector)
         if await submit.count() != 1:
             raise BrowserAcquisitionError("Search submit selector must match exactly one form control")
-        submit_type = (await submit.get_attribute("type") or "submit").lower()
+        submit_tag = await submit.evaluate("(el) => el.tagName.toLowerCase()")
+        if submit_tag == "button":
+            submit_type = (await submit.get_attribute("type") or "submit").lower()
+        elif submit_tag == "input":
+            submit_type = (await submit.get_attribute("type") or "text").lower()
+        else:
+            raise BrowserAcquisitionError("Only a button or submit input may trigger a search form")
         if submit_type != "submit":
             raise BrowserAcquisitionError("Only a submit control may trigger a search form")
         await input_locator.fill(search.query)
