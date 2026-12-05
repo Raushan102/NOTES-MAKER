@@ -70,6 +70,9 @@ def _create_quiz_topic(client: TestClient, monkeypatch) -> tuple[int, int]:
         },
     )
     assert saved.status_code == 200, saved.text
+    assert "correct_index" not in saved.text
+    assert "explanation" not in saved.text
+    assert "misunderstanding" not in saved.text
     return note_id, topic_id
 
 
@@ -317,3 +320,36 @@ def test_weak_topic_generates_revision_scoped_remedial_content_without_answer_le
     assert quiz_client.get(
         f"/api/notes/{note_id}/topics/{topic_id}/remedial?content_version=1"
     ).status_code == 404
+
+
+def test_topic_content_and_version_apis_never_expose_answer_keys(quiz_client, monkeypatch):
+    authenticate(USER_A)
+    note_id, topic_id = _create_quiz_topic(quiz_client, monkeypatch)
+
+    for path in (
+        f"/api/notes/{note_id}/topics/{topic_id}",
+        f"/api/notes/{note_id}/topics/{topic_id}/versions",
+    ):
+        response = quiz_client.get(path)
+        assert response.status_code == 200, response.text
+        assert "correct_index" not in response.text
+        assert "explanation" not in response.text
+        assert "misunderstanding" not in response.text
+
+    from app.db import SessionLocal
+    from app.note_models import NoteTopicContentVersion, NoteTopicQuizAnswerKey
+
+    with SessionLocal() as db:
+        public_revision = db.query(NoteTopicContentVersion).filter_by(
+            note_id=note_id, topic_id=topic_id, version=1
+        ).one()
+        private_key = db.query(NoteTopicQuizAnswerKey).filter_by(
+            note_id=note_id,
+            topic_id=topic_id,
+            source_content_version=1,
+            quiz_type="topic",
+        ).one()
+        assert "correct_index" not in str(public_revision.content)
+        assert "explanation" not in str(public_revision.content)
+        assert private_key.answer_key["questions"][0]["correct_index"] == 2
+        assert private_key.answer_key["questions"][0]["explanation"] == "Explanation 0"
