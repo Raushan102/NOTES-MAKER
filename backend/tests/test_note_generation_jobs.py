@@ -447,8 +447,10 @@ def test_active_generation_heartbeat_refreshes_stale_timestamp_without_changing_
         assert job.progress == 37
         assert job.stage == "Researching sources"
         job.status = "completed"
-        completed_time = job.updated_at
         db.commit()
+
+    with SessionLocal() as db:
+        completed_time = db.query(NoteGenerationJob).filter_by(id=job_id).one().updated_at
 
     assert _heartbeat_generation_job(job_id, USER_A) is False
     with SessionLocal() as db:
