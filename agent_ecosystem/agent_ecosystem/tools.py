@@ -15,6 +15,12 @@ ToolHandler = Callable[[dict[str, Any]], Any | Awaitable[Any]]
 class ToolGrant:
     role_tools: frozenset[str]
     task_tools: frozenset[str]
+    task_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    task_id: str
 
 
 class ToolExecutor:
@@ -39,7 +45,13 @@ class ToolExecutor:
     ) -> Any:
         self.registry.authorize(name, grant.role_tools, grant.task_tools)
         handler = self._handlers[name]
-        result = handler(arguments)
+        parameters = inspect.signature(handler).parameters
+        if len(parameters) >= 2:
+            if not grant.task_id:
+                raise PermissionError("This tool requires trusted task context")
+            result = handler(arguments, ToolContext(task_id=grant.task_id))
+        else:
+            result = handler(arguments)
         if inspect.isawaitable(result):
             return await result
         return result
