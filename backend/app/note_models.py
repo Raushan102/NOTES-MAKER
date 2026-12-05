@@ -648,7 +648,6 @@ class NoteDostEditProposal(Base):
     expected_version: Mapped[int] = mapped_column(Integer)
     proposed_content: Mapped[dict] = mapped_column(JSON)
     change_summary: Mapped[str] = mapped_column(String(500))
-    confirmation_hash: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(20), default="pending")
     resulting_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
