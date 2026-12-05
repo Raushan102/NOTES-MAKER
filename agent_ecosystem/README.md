@@ -246,10 +246,11 @@ transport, and response-bound tests. The dedicated Chromium worker API is `agent
 Build it with `docker build -f agent_ecosystem/Dockerfile.browser-worker -t notes-browser-worker .`.
 Its private `/internal/render` endpoint requires a worker-specific token; it
 contacts only the authenticated gateway API. See `deploy/browser-worker.env.example`
-and `deploy/README.md` for deployment controls. The gateway process still needs
-a deployment-specific bootstrap that wires approved research providers and the
-pinned transport into `BrowserNetworkGateway`; do not expose an unconfigured or
-public gateway. Container firewall enforcement must be tested independently.
+and `deploy/README.md` for deployment controls. The gateway bootstrap is `agent_ecosystem.browser_gateway_service:create_browser_gateway_service`;
+it requires explicit domain allow-lists and a manual terms-review allow-list.
+Build it with `docker build -f agent_ecosystem/Dockerfile.browser-gateway -t notes-browser-gateway .`.
+See `deploy/browser-gateway.env.example` and `deploy/README.md`. Container
+firewall enforcement must be tested independently; the gateway is not a public API.
 ### Bootstrap the master/worker runtime
 
 The `build_default_agent_runtime` helper creates trusted general-purpose worker and master-synthesis roles, a dynamic planner, and a bounded orchestrator. It accepts the configured `ModelRouter`, worker/subtask limits, optional checkpoint storage, trusted specialist roles, and logical planner/worker/master model-role names. The master synthesis step runs after worker completion and must return a JSON object matching the task's output contract.
