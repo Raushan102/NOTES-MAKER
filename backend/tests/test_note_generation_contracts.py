@@ -106,7 +106,8 @@ def test_reference_image_urls_must_use_https():
             body="This section contains an image with an insecure source URL.",
             visuals=[{
                 "type": "reference_image",
-                "url": "http://images.example.org/dda.png",
+                "citation_id": "0123456789abcdef",
+                "url": "http://upload.wikimedia.org/wikipedia/commons/a/a1/dda.png",
                 "source_url": "https://commons.wikimedia.org/wiki/File:DDA.png",
                 "source_title": "DDA image",
                 "alt_text": "A line drawn across a pixel grid",
