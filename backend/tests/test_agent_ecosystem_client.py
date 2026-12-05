@@ -29,7 +29,7 @@ def test_agent_ecosystem_client_forwards_user_and_service_credentials_only_to_pr
         transport=httpx.MockTransport(handler),
     )
     result = asyncio.run(client.generate_topic(
-        note_id=12, topic_id=34, expected_content_version=2,
+        job_id=56, note_id=12, topic_id=34, expected_content_version=2,
         access_token="user-jwt-never-persist"
     ))
 
@@ -38,7 +38,7 @@ def test_agent_ecosystem_client_forwards_user_and_service_credentials_only_to_pr
         "url": "https://agents.example.test/v1/notes/12/topics/34/generate",
         "authorization": "Bearer user-jwt-never-persist",
         "service_token": "s" * 40,
-        "body": '{"expected_content_version":2}',
+        "body": '{"job_id":56,"expected_content_version":2}',
     }
 
 
@@ -65,7 +65,7 @@ def test_agent_ecosystem_client_rejects_redirects_without_following_them():
     )
     with pytest.raises(AgentEcosystemError, match="redirect"):
         asyncio.run(client.generate_topic(
-            note_id=1, topic_id=2, expected_content_version=0, access_token="user-jwt"
+            job_id=3, note_id=1, topic_id=2, expected_content_version=0, access_token="user-jwt"
         ))
 
 
