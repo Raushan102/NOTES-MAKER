@@ -35,6 +35,7 @@ os.environ["WEAK_THRESHOLD"] = "0.6"
 os.environ["MASTERED_THRESHOLD"] = "0.85"
 # Tests decide for themselves what is in the database.
 os.environ["AUTO_LOAD_SEED"] = "false"
+os.environ["ENABLE_LEGACY_DEMO_API"] = "true"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -56,12 +57,12 @@ def _database_file() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def clean_state() -> Iterator[None]:
     """Every test starts with an empty database, empty limits and no jobs."""
-    from app.db import Base, engine
+    from app.db import Base, session_engine
     from app.services.jobs import manager
     from app.services.limits import limiter
 
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.drop_all(bind=session_engine)
+    Base.metadata.create_all(bind=session_engine)
     manager.reset()
     limiter.reset()
     yield

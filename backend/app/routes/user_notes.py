@@ -39,7 +39,7 @@ def create_note(
         note_data["instructions"] = (
             stored_instructions if isinstance(stored_instructions, dict) else {}
         )
-    note_data.setdefault("schema_version", 1)
+    note_data["schema_version"] = 1
     row = UserNote(owner_id=user["id"], title=payload.title, note_data=note_data)
     db.add(row)
     db.flush()
@@ -88,7 +88,9 @@ def update_note(
     db: Session = Depends(get_user_db),
 ) -> UserNoteOut:
     row = db.scalar(
-        select(UserNote).where(UserNote.id == note_id, UserNote.owner_id == user["id"])
+        select(UserNote)
+        .where(UserNote.id == note_id, UserNote.owner_id == user["id"])
+        .with_for_update()
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Note not found.")

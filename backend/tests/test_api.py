@@ -430,7 +430,15 @@ def test_cors_headers_on_success_and_error(client) -> None:
     assert "access-control-allow-origin" not in other.headers
 
 
-def test_oversized_body_is_400(client) -> None:
+def test_oversized_body_is_413(client) -> None:
     response = client.post("/api/syllabus", content=b"x" * (300 * 1024), headers={"content-type": "application/json"})
-    assert response.status_code == 400
+    assert response.status_code == 413
     assert response.json()["code"] == "invalid_input"
+
+
+def test_legacy_demo_api_is_disabled_by_default(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.delenv("ENABLE_LEGACY_DEMO_API", raising=False)
+    settings = Settings(_env_file=None)
+    assert settings.enable_legacy_demo_api is False
