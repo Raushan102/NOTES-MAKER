@@ -157,6 +157,7 @@ def build_default_agent_runtime(
         model_router=model_router,
         agents=agents,
         max_subtasks=max_subtasks,
+        model_role=planner_model_role,
     )
     orchestrator = MasterOrchestrator(
         agents=agents,
