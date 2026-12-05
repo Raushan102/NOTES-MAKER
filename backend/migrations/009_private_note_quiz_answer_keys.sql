@@ -181,7 +181,12 @@ WHERE EXISTS (
       AND k.source_content_version = c.version
       AND k.quiz_type = 'topic'
 )
-AND jsonb_typeof(c.content#>'{questions,questions}') = 'array';
+AND jsonb_typeof(c.content#>'{questions,questions}') = 'array'
+AND EXISTS (
+    SELECT 1
+    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(c.content#>'{questions,questions}') = 'array' THEN c.content#>'{questions,questions}' ELSE '[]'::jsonb END) q(value)
+    WHERE q.value ? 'correct_index'
+);
 
 UPDATE public.note_topic_remedial_versions r
 SET content = jsonb_set(
@@ -209,7 +214,12 @@ WHERE EXISTS (
       AND k.quiz_type = 'remedial'
       AND k.remedial_version = r.version
 )
-AND jsonb_typeof(r.content->'check_questions') = 'array';
+AND jsonb_typeof(r.content->'check_questions') = 'array'
+AND EXISTS (
+    SELECT 1
+    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.content->'check_questions') = 'array' THEN r.content->'check_questions' ELSE '[]'::jsonb END) q(value)
+    WHERE q.value ? 'correct_index'
+);
 
 CREATE TABLE IF NOT EXISTS public.note_schema_migrations (
     version INTEGER PRIMARY KEY,
