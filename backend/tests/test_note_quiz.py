@@ -397,7 +397,7 @@ def test_weak_topic_generates_revision_scoped_remedial_content_without_answer_le
         f"/api/notes/{note_id}/topics/{topic_id}/quiz/attempts",
         json={"answers": {"0": 0, "1": 1, "2": 3}},
     )
-    assert weak_v2.status_code == 201
+    assert weak_v2.status_code == 201, weak_v2.text
     assert weak_v2.json()["content_version"] == 2
     remedial_v2 = quiz_client.post(
         f"/api/notes/{note_id}/topics/{topic_id}/remedial/generate?content_version=2",
