@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from ..recovery import FailureReport
 from ..tasks import Task
 from .notes_maker_api import NotesMakerAPIClient
 
@@ -43,11 +44,15 @@ class NotesMakerGenerationBridge:
         The caller's bearer token is used only for API requests and is never
         included in Task.input, model prompts, logs, or checkpoint data.
         """
+        if not isinstance(additional_instructions, str):
+            raise TypeError("additional_instructions must be a string")
         note, structure, topic = await self._load_context(
             note_id=note_id,
             topic_id=topic_id,
             access_token=access_token,
         )
+        if topic.get("note_id") != note_id or topic.get("topic_id") != topic_id:
+            raise NotesMakerGenerationError("NOTES-MAKER returned a topic outside the requested note")
         generation = topic.get("generation")
         if not isinstance(generation, dict):
             raise NotesMakerGenerationError("NOTES-MAKER topic response is missing generation metadata")
@@ -104,6 +109,8 @@ class NotesMakerGenerationBridge:
         except Exception as exc:
             raise NotesMakerGenerationError("Agent ecosystem failed to generate topic content") from exc
 
+        if isinstance(generated, FailureReport):
+            raise NotesMakerGenerationError(generated.summary)
         if not isinstance(generated, dict):
             raise NotesMakerGenerationError("Agent ecosystem returned a non-object result")
         content = generated.get("content")
