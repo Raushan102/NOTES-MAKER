@@ -111,7 +111,7 @@ def _language_name(value: Any) -> str:
 
 
 def _load_context(job_id: int, owner_id: str) -> dict[str, Any]:
-    with _owner_session(owner_id) as db:
+    with owner_session(owner_id) as db:
         job = db.scalar(
             select(NoteGenerationJob).where(
                 NoteGenerationJob.id == job_id,
@@ -211,7 +211,7 @@ def _mark_failed(job_id: int, owner_id: str, exc: Exception) -> None:
     if not isinstance(message, str) or not message:
         message = "Content generation failed because of an unexpected server error."
     message = message[:1000]
-    with _owner_session(owner_id) as db:
+    with owner_session(owner_id) as db:
         job = db.scalar(
             select(NoteGenerationJob).where(
                 NoteGenerationJob.id == job_id,
@@ -246,7 +246,7 @@ def _mark_failed(job_id: int, owner_id: str, exc: Exception) -> None:
 async def run_note_generation_job(job_id: int, owner_id: str) -> None:
     """Generate in the background and save only if the source version is still current."""
     try:
-        with _owner_session(owner_id) as db:
+        with owner_session(owner_id) as db:
             job = db.scalar(
                 select(NoteGenerationJob).where(
                     NoteGenerationJob.id == job_id,
@@ -280,7 +280,7 @@ async def run_note_generation_job(job_id: int, owner_id: str) -> None:
             ),
         )
 
-        with _owner_session(owner_id) as db:
+        with owner_session(owner_id) as db:
             job = db.scalar(
                 select(NoteGenerationJob).where(
                     NoteGenerationJob.id == job_id,
