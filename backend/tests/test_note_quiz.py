@@ -358,6 +358,12 @@ def test_weak_topic_generates_revision_scoped_remedial_content_without_answer_le
     assert fetched_attempt.status_code == 200
     assert fetched_attempt.json()["results"] == graded["results"]
 
+    attempt_history = quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/attempts"
+    )
+    assert attempt_history.status_code == 200
+    assert [row["id"] for row in attempt_history.json()] == [graded["id"]]
+
     invalid = quiz_client.post(
         f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/submit",
         json={"answers": {"2": 1}},
@@ -379,12 +385,44 @@ def test_weak_topic_generates_revision_scoped_remedial_content_without_answer_le
     )
     assert boolean_option.status_code == 400
 
+    # A new source content revision can also have remedial_version=1.
+    # Reusing the old idempotency key must not return the old revision's attempt.
+    topic_response = quiz_client.get(f"/api/notes/{note_id}/topics/{topic_id}")
+    updated = quiz_client.put(
+        f"/api/notes/{note_id}/topics/{topic_id}/content",
+        json={"expected_version": 1, "content": topic_response.json()["content"]},
+    )
+    assert updated.status_code == 200, updated.text
+    weak_v2 = quiz_client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/quiz/attempts",
+        json={"answers": {"0": 0, "1": 1, "2": 3}},
+    )
+    assert weak_v2.status_code == 201
+    assert weak_v2.json()["content_version"] == 2
+    remedial_v2 = quiz_client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/generate?content_version=2",
+    )
+    assert remedial_v2.status_code == 201, remedial_v2.text
+    assert remedial_v2.json()["source_content_version"] == 2
+    assert remedial_v2.json()["remedial_version"] == 1
+    reused_across_revisions = quiz_client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/submit",
+        json={
+            "answers": {"0": 2, "1": 0},
+            "idempotency_key": "90a2d4c1-1f23-4b6a-8c90-123456789abc",
+        },
+    )
+    assert reused_across_revisions.status_code == 409
+
     authenticate(USER_B)
     assert quiz_client.get(
         f"/api/notes/{note_id}/topics/{topic_id}/remedial?content_version=1"
     ).status_code == 404
     assert quiz_client.get(
         f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/attempts/{graded['id']}"
+    ).status_code == 404
+    assert quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/attempts"
     ).status_code == 404
     assert quiz_client.post(
         f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/submit",
