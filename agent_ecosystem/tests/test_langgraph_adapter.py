@@ -167,3 +167,60 @@ async def test_real_langgraph_checkpointer_resumes_from_interrupted_dispatch(tmp
     assert resumed["verified"] is True
     assert resumed["task"]["status"] == TaskStatus.COMPLETED.value
     assert calls == ["checkpointed child"]
+
+
+@pytest.mark.asyncio
+async def test_real_langgraph_resume_recovers_after_dispatch_node_interruption(tmp_path):
+    import asyncio
+
+    pytest.importorskip("langgraph")
+    from langgraph.checkpoint.memory import InMemorySaver
+    from agent_ecosystem.agents import AgentRegistry, AgentRole
+    from agent_ecosystem.checkpoints import SQLiteCheckpointStore
+    from agent_ecosystem.langgraph_adapter import build_langgraph_app, initial_graph_state
+    from agent_ecosystem.orchestrator import MasterOrchestrator
+    from agent_ecosystem.planning import ExecutionPlan, PlannedSubtask
+
+    agents = AgentRegistry()
+    calls = []
+    second_child_started = asyncio.Event()
+
+    async def worker(task):
+        calls.append(task.goal)
+        if task.goal == "second graph child" and calls.count("second graph child") == 1:
+            second_child_started.set()
+            await asyncio.Event().wait()
+        return {"done": task.goal}
+
+    agents.register(AgentRole("worker", "worker", frozenset({"text"}), frozenset(), worker))
+
+    class Planner:
+        async def plan(self, _task):
+            return ExecutionPlan("two children", (
+                PlannedSubtask("worker", "first graph child", {}, frozenset({"text"})),
+                PlannedSubtask("worker", "second graph child", {}, frozenset({"text"})),
+            ))
+
+    graph = build_langgraph_app(
+        MasterOrchestrator(
+            agents, max_workers=1,
+            checkpoint_store=SQLiteCheckpointStore(tmp_path / "graph-crash.sqlite3"),
+        ),
+        Planner(),
+        checkpointer=InMemorySaver(),
+    )
+    config = {"configurable": {"thread_id": "graph-dispatch-crash"}}
+    interrupted = asyncio.create_task(graph.ainvoke(
+        initial_graph_state(Task("graph crash task", {}, retry_safe=True)),
+        config=config,
+    ))
+    await asyncio.wait_for(second_child_started.wait(), timeout=3)
+    interrupted.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await interrupted
+
+    resumed = await graph.ainvoke(None, config=config)
+
+    assert resumed["verified"] is True
+    assert resumed["task"]["status"] == TaskStatus.COMPLETED.value
+    assert calls == ["first graph child", "second graph child", "second graph child"]
