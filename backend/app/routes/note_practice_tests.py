@@ -67,6 +67,15 @@ def _test_out(row: NotePracticeTest) -> dict[str, Any]:
             "score": row.score,
             "percentage": round(row.score * 100 / row.total_questions, 2),
             "results": row.results,
+            "performance": row.performance or [],
+            "weak_topics": [
+                {"topic_id": item["topic_id"], "title": item["topic_title"]}
+                for item in (row.performance or []) if item.get("is_weak")
+            ],
+            "mastered_topics": [
+                {"topic_id": item["topic_id"], "title": item["topic_title"]}
+                for item in (row.performance or []) if item.get("is_mastered")
+            ],
             "submitted_at": row.submitted_at.isoformat() if row.submitted_at else None,
         })
     return result
@@ -390,15 +399,11 @@ def submit_practice_test(
 
     test.answers = payload.answers
     test.results = results
+    test.performance = performance
     test.score = score
     test.status = "submitted"
     from app.models import utcnow
     test.submitted_at = utcnow()
     db.commit()
     db.refresh(test)
-    output = _test_out(test)
-    output["correct"] = score
-    output["weak_topics"] = weak_topics
-    output["mastered_topics"] = mastered_topics
-    output["performance"] = performance
-    return output
+    return _test_out(test)
