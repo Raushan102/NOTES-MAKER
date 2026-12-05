@@ -15,6 +15,7 @@ from typing import Any
 
 from .models import ModelRegistry, ModelRequest, ModelRouter
 from .provider_factory import build_langchain_providers
+from .recovery import safe_error_message
 
 
 async def run_model_smoke(
@@ -80,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
             prompt=args.prompt,
         ))
     except Exception as exc:
-        logging.error("Model smoke test failed: %s: %s", type(exc).__name__, str(exc)[:500])
+        logging.error("Model smoke test failed: %s: %s", type(exc).__name__, safe_error_message(exc)[:500])
         return 1
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
