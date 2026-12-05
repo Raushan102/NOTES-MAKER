@@ -102,7 +102,23 @@ def test_provider_adapter_is_removed_when_provider_is_disabled(tmp_path, monkeyp
 def test_enabled_unsupported_adapter_fails_fast_in_dynamic_provider_factory(tmp_path):
     path = tmp_path / "models.toml"
     path.write_text(
-        _config('[providers.primary]\nadapter = "fake"\nenabled = true'),
+        """
+[router]
+default_role = "worker"
+
+[providers.primary]
+adapter = "fake"
+enabled = true
+
+[models.worker_model]
+provider = "primary"
+model_id = "model-a"
+capabilities = ["text"]
+context_window = 8000
+
+[roles.worker]
+preferred = ["worker_model"]
+""",
         encoding="utf-8",
     )
     providers = ConfigDrivenProviders(ModelRegistryStore(path))
