@@ -115,3 +115,29 @@ def test_service_settings_enforce_long_service_secret_and_positive_limits():
             service_token="short",
             checkpoint_db_path=__import__("pathlib").Path("runtime.sqlite3"),
         )
+
+
+
+@pytest.mark.asyncio
+async def test_private_service_rejects_unknown_fields_and_oversized_request_bodies():
+    app = create_app(settings(), bridge_override=FakeBridge())
+    transport = httpx.ASGITransport(app=app)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = {
+                "Authorization": "Bearer user-jwt",
+                "X-Agent-Service-Token": "s" * 40,
+            }
+            extra = await client.post(
+                "/v1/notes/1/topics/2/generate",
+                headers=headers,
+                json={"job_id": 1, "expected_content_version": 0, "unexpected": "field"},
+            )
+            assert extra.status_code == 422
+
+            oversized = await client.post(
+                "/v1/notes/1/topics/2/generate",
+                headers={**headers, "Content-Type": "application/json"},
+                content=b"x" * (64 * 1024 + 1),
+            )
+            assert oversized.status_code == 413
