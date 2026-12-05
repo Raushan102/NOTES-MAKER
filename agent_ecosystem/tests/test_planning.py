@@ -32,6 +32,7 @@ async def test_planner_creates_dynamic_worker_assignments():
     router = ModelRouter(registry, {"fake": FakeProvider(plan_json), "backup": FakeProvider()})
     plan = await DynamicPlanner(router, agents, max_subtasks=3).plan(Task("Explain topic", {"topic": "x"}))
     assert [item.role for item in plan.subtasks] == ["research", "writer"]
+    assert router.providers["fake"].calls[0][1].output_schema["required"] == ["summary", "subtasks"]
 
 
 @pytest.mark.asyncio

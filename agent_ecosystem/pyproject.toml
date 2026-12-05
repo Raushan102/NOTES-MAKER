@@ -7,7 +7,7 @@ name = "agent-ecosystem"
 version = "0.1.0"
 description = "Model-independent, policy-enforced multi-agent execution foundation"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["python-dotenv>=1.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]

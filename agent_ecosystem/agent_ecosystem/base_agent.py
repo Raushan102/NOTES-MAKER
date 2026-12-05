@@ -24,6 +24,7 @@ class BaseAgent:
     tool_executor: ToolExecutor | None = None
     max_tool_calls: int = 6
     max_tool_result_chars: int = 24_000
+    output_schema: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if self.max_tool_calls < 0 or self.max_tool_result_chars < 1:
@@ -73,6 +74,7 @@ class BaseAgent:
                 role=self.model_role,
                 messages=messages,
                 required_capabilities=self.model_capabilities,
+                output_schema=self.output_schema if not tool_mode else None,
             ))
             raw = response.content
             if not tool_mode:

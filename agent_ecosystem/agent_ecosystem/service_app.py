@@ -18,6 +18,7 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from .environment import load_project_environment
 from .checkpoints import SQLiteCheckpointStore
 from .integrations.notes_maker_api import (
     NotesMakerAPIClient,
@@ -350,6 +351,7 @@ def create_app(
     *,
     bridge_override: Any = None,
 ):
+    load_project_environment()
     chosen_settings = settings or ServiceSettings.from_env()
 
     @asynccontextmanager

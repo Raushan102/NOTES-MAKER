@@ -5,6 +5,7 @@ Install the provider integration package required by the configured model
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .models import ModelRequest, ModelResponse
@@ -36,8 +37,27 @@ class LangChainChatProvider:
 
         model = init_chat_model(**kwargs)
         messages = [(item["role"], item["content"]) for item in request.messages]
-        response = await model.ainvoke(messages)
-        content = response.content
+        if request.output_schema is not None:
+            structured_model = model.with_structured_output(
+                request.output_schema,
+                method="json_schema",
+                include_raw=True,
+            )
+            structured_result = await structured_model.ainvoke(messages)
+            if not isinstance(structured_result, dict):
+                raise TypeError("Structured model response must be a dictionary")
+            parsing_error = structured_result.get("parsing_error")
+            if parsing_error is not None:
+                raise ValueError("Provider could not parse its structured response") from parsing_error
+            parsed = structured_result.get("parsed")
+            if not isinstance(parsed, dict):
+                raise ValueError("Structured model response must contain a JSON object")
+            response = structured_result.get("raw")
+            content = json.dumps(parsed, ensure_ascii=False)
+        else:
+            response = await model.ainvoke(messages)
+            content = response.content
+
         if isinstance(content, list):
             content = "".join(
                 part.get("text", "") if isinstance(part, dict) else str(part)
@@ -54,5 +74,8 @@ class LangChainChatProvider:
             provider=self.model_provider,
             model_id=model_id,
             usage=normalized_usage,
-            metadata={"adapter": "langchain"},
+            metadata={
+                "adapter": "langchain",
+                "structured_output": request.output_schema is not None,
+            },
         )

@@ -31,3 +31,27 @@ async def test_base_agent_uses_router_and_reports_selected_configured_model():
     assert result["content"] == "agent answer"
     assert result["model_key"] == "demo_reasoning"
     assert provider.calls[0][0] == registry.models["demo_reasoning"].model_id
+
+
+@pytest.mark.asyncio
+async def test_base_agent_passes_output_schema_to_model_request():
+    registry = ModelRegistry.from_toml(CONFIG)
+    provider = FakeProvider("{\"approved\": true, \"issues\": []}")
+    router = ModelRouter(registry, {"fake": provider, "backup": provider})
+    schema = {
+        "type": "object",
+        "properties": {"approved": {"type": "boolean"}},
+        "required": ["approved"],
+    }
+    agent = BaseAgent(
+        name="verifier",
+        description="Checks a result",
+        model_role="worker",
+        model_router=router,
+        system_instruction="Review the result.",
+        output_schema=schema,
+    )
+
+    await agent.run(Task("Review this result", {}))
+
+    assert provider.calls[0][1].output_schema == schema

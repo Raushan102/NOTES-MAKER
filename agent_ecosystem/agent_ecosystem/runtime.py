@@ -15,6 +15,27 @@ class RuntimeSynthesisError(RuntimeError):
     pass
 
 
+MASTER_OUTPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "description": "The final task result as a JSON object matching the task output contract.",
+    "additionalProperties": True,
+}
+
+VERIFIER_OUTPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "approved": {"type": "boolean", "description": "Whether the proposed result passes review."},
+        "issues": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Specific corrections required; empty when approved.",
+        },
+    },
+    "required": ["approved", "issues"],
+    "additionalProperties": False,
+}
+
+
 class AgentRuntime:
     """Compose dynamic planning, bounded workers, master synthesis, and QA.
 
@@ -238,6 +259,7 @@ def build_default_agent_runtime(
         model_role=master_model_role,
         model_router=model_router,
         model_capabilities=frozenset({"text", "structured_output"}),
+        output_schema=MASTER_OUTPUT_SCHEMA,
         allowed_tools=master_allowed_tools,
         tool_executor=tool_executor if master_allowed_tools else None,
         system_instruction=(
@@ -254,6 +276,7 @@ def build_default_agent_runtime(
         model_role=verifier_model_role,
         model_router=model_router,
         model_capabilities=frozenset({"text", "structured_output"}),
+        output_schema=VERIFIER_OUTPUT_SCHEMA,
         system_instruction=(
             "Independently verify the proposed answer against source evidence, user constraints, "
             "and the output contract. Check coverage, internal consistency, unsupported claims, "

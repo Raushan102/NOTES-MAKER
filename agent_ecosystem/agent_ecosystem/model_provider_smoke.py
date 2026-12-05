@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .environment import load_project_environment
 from .models import ModelRegistry, ModelRequest, ModelRouter
 from .provider_factory import build_langchain_providers
 from .recovery import safe_error_message
@@ -53,6 +54,7 @@ async def run_model_smoke(
 
 
 def main(argv: list[str] | None = None) -> int:
+    load_project_environment()
     parser = argparse.ArgumentParser(
         description="Send one bounded test request through a configured model role."
     )

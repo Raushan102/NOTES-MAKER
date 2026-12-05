@@ -19,6 +19,8 @@ class ModelRequest:
     required_capabilities: frozenset[str] = frozenset({"text"})
     temperature: float | None = None
     max_output_tokens: int | None = None
+    # Provider-enforced JSON Schema. None preserves ordinary text generation.
+    output_schema: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
