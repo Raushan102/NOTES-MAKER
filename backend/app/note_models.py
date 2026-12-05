@@ -380,6 +380,12 @@ class NoteTopicPerformance(Base):
             ondelete="CASCADE",
             name="fk_note_topic_performance_topic_same_note",
         ),
+        ForeignKeyConstraint(
+            ["topic_id", "content_version"],
+            ["note_topic_content_versions.topic_id", "note_topic_content_versions.version"],
+            ondelete="CASCADE",
+            name="fk_note_topic_performance_content_revision",
+        ),
         CheckConstraint("content_version >= 1", name="ck_note_topic_performance_content_version"),
         CheckConstraint("answers >= 0", name="ck_note_topic_performance_answers"),
         CheckConstraint("score >= 0 AND score <= 1", name="ck_note_topic_performance_score"),
