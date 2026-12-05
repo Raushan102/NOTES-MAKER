@@ -671,5 +671,11 @@ def test_note_content_and_reading_progress_reject_oversized_or_boolean_values():
     with pytest.raises(ValidationError):
         NoteContentUpdate(content={}, expected_version=True)
     with pytest.raises(ValidationError):
+        NoteContentUpdate(content={}, expected_version=0, change_source="dost")
+    assert NoteContentUpdate(
+        content={}, expected_version=0, change_source="dost",
+        change_summary="Clarified the explanation at the student's request",
+    ).change_source == "dost"
+    with pytest.raises(ValidationError):
         NoteReadingProgressUpdate(percentage=True)
     assert NoteReadingProgressUpdate(percentage=100, status="completed").percentage == 100
