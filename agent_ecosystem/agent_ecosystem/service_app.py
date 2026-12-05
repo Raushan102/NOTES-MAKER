@@ -256,7 +256,11 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
         max_verification_rounds=settings.max_verification_rounds,
         tool_executor=tool_executor if worker_allowed_tools else None,
         worker_allowed_tools=worker_allowed_tools,
-        master_allowed_tools=worker_allowed_tools,
+        master_allowed_tools=(
+            frozenset({"research.fetch_evidence"})
+            if "research.fetch_evidence" in worker_allowed_tools
+            else frozenset()
+        ),
     )
     api = NotesMakerAPIClient(NotesMakerAPIConfig(
         base_url=settings.notes_maker_api_base_url,
