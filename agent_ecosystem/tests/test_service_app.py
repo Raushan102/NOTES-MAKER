@@ -85,7 +85,7 @@ async def test_private_service_rejects_wrong_service_token():
                     "Authorization": "Bearer user-jwt",
                     "X-Agent-Service-Token": "wrong",
                 },
-                json={},
+                json={"expected_content_version": 0},
             )
     assert response.status_code == 401
 
