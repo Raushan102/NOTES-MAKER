@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 from .agents import AgentRegistry, AgentRole
+from .checkpoints import CheckpointStore
 from .recovery import FailureAttempt, FailureKind, FailureReport, classify_failure, safe_error_message
 from .tasks import Task, TaskStatus
 
@@ -31,6 +32,7 @@ class MasterOrchestrator:
         max_workers: int = 4,
         max_retries: int = 1,
         retry_backoff_seconds: float = 0.0,
+        checkpoint_store: CheckpointStore | None = None,
     ) -> None:
         if max_workers < 1:
             raise ValueError("max_workers must be at least 1")
@@ -42,7 +44,12 @@ class MasterOrchestrator:
         self.max_workers = max_workers
         self.max_retries = max_retries
         self.retry_backoff_seconds = retry_backoff_seconds
+        self.checkpoint_store = checkpoint_store
         self._semaphore = asyncio.Semaphore(max_workers)
+
+    def _checkpoint(self, task: Task) -> None:
+        if self.checkpoint_store is not None:
+            self.checkpoint_store.save(task)
 
     @staticmethod
     def _supports(role: AgentRole, task: Task) -> bool:
@@ -75,9 +82,11 @@ class MasterOrchestrator:
             try:
                 async with self._semaphore:
                     task.status = TaskStatus.RUNNING
+                    self._checkpoint(task)
                     result = await role.handler(task)
                 task.output = result
                 task.status = TaskStatus.COMPLETED
+                self._checkpoint(task)
                 return result, failures
             except Exception as exc:
                 kind = classify_failure(exc)
@@ -94,6 +103,7 @@ class MasterOrchestrator:
                     "message": safe_error_message(exc),
                     "recovery_action": self._suggest_recovery(kind),
                 })
+                self._checkpoint(task)
 
                 # Retrying a handler may repeat side effects. Require an explicit
                 # idempotency/retry-safety declaration on the task contract.
@@ -103,6 +113,7 @@ class MasterOrchestrator:
                     or attempt_number >= self.max_retries
                 ):
                     task.status = TaskStatus.FAILED
+                    self._checkpoint(task)
                     raise
 
                 if self.retry_backoff_seconds:
@@ -168,21 +179,42 @@ class MasterOrchestrator:
         """Plan a root task dynamically, then execute its registered worker assignments."""
         task.status = TaskStatus.RUNNING
         try:
+            self._checkpoint(task)
             plan = await planner.plan(task)
             assignments = [
                 WorkerAssignment(role, subtask)
                 for role, subtask in plan.to_tasks(task)
             ]
+            task.output = {
+                "plan_summary": plan.summary,
+                "subtask_ids": [subtask.task_id for _, subtask in assignments],
+            }
+            self._checkpoint(task)
             result = await self.execute(assignments)
             if isinstance(result, FailureReport):
                 task.status = TaskStatus.FAILED
+                task.errors.extend({
+                    "component": attempt.component,
+                    "kind": attempt.kind.value,
+                    "message": attempt.message,
+                    "recovery_action": attempt.recovery_action,
+                } for attempt in result.attempts)
+                self._checkpoint(task)
                 return result
             task.output = {"plan_summary": plan.summary, "results": result}
             task.status = TaskStatus.COMPLETED
+            self._checkpoint(task)
             return result
         except Exception as exc:
             task.status = TaskStatus.FAILED
             kind = classify_failure(exc)
+            task.errors.append({
+                "component": "master_orchestrator",
+                "kind": kind.value,
+                "message": safe_error_message(exc),
+                "recovery_action": self._suggest_recovery(kind),
+            })
+            self._checkpoint(task)
             return FailureReport(
                 task_id=task.task_id,
                 summary="Task planning or orchestration failed",
