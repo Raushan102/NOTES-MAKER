@@ -12,7 +12,6 @@ CREATE TABLE IF NOT EXISTS private.note_dost_edit_proposals (
     expected_version INTEGER NOT NULL CHECK (expected_version >= 0),
     proposed_content JSONB NOT NULL,
     change_summary VARCHAR(500) NOT NULL,
-    confirmation_hash VARCHAR(64) NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'confirmed', 'expired', 'stale')),
     resulting_version INTEGER,
