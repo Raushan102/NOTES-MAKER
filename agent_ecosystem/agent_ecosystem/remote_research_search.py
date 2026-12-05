@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+import json
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -87,6 +88,34 @@ def create_research_search_router(
     router = APIRouter()
 
     @router.post("/internal/research-search", response_model=ResearchSearchResponse)
+    async def _post_bounded_json(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Stream a gateway response and enforce the byte cap before buffering it."""
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=self.timeout_seconds, follow_redirects=False, trust_env=False
+            )
+        chunks: list[bytes] = []
+        total = 0
+        async with self._client.stream(
+            "POST",
+            url,
+            headers={"X-Research-Gateway-Token": self.service_token},
+            json=payload,
+        ) as response:
+            response.raise_for_status()
+            async for chunk in response.aiter_bytes():
+                total += len(chunk)
+                if total > self.max_response_bytes:
+                    raise ValueError("Research gateway response exceeds its configured limit")
+                chunks.append(chunk)
+        try:
+            decoded = json.loads(b"".join(chunks))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("Research gateway returned invalid JSON") from exc
+        if not isinstance(decoded, dict):
+            raise ValueError("Research gateway returned an invalid response object")
+        return decoded
+
     async def search(
         payload: ResearchSearchRequest,
         x_research_gateway_token: str | None = Header(default=None),
@@ -202,20 +231,11 @@ class RemoteResearchSearchClient:
             raise ValueError("max_results must be between 1 and 20")
         if len(providers) > 5 or len(set(providers)) != len(providers):
             raise ValueError("Provider selection is invalid")
-        if self._client is None:
-            self._client = httpx.AsyncClient(
-                timeout=self.timeout_seconds, follow_redirects=False, trust_env=False
-            )
-        response = await self._client.post(
+        payload = await self._post_bounded_json(
             self.url,
-            headers={"X-Research-Gateway-Token": self.service_token},
-            json={"query": query.strip(), "task_id": task_id, "parent_task_id": parent_task_id, "providers": list(providers), "max_results": max_results},
+            {"query": query.strip(), "task_id": task_id, "parent_task_id": parent_task_id, "providers": list(providers), "max_results": max_results},
         )
-        response.raise_for_status()
-        if len(response.content) > self.max_response_bytes:
-            raise ValueError("Research gateway response exceeds its configured limit")
-        payload = response.json()
-        if not isinstance(payload, dict) or set(payload) != {"results", "provider_errors"}:
+        if set(payload) != {"results", "provider_errors"}:
             raise ValueError("Research gateway returned an invalid response")
         if not isinstance(payload["results"], list) or not isinstance(payload["provider_errors"], dict):
             raise ValueError("Research gateway returned invalid result collections")
@@ -261,20 +281,11 @@ class RemoteResearchSearchClient:
             raise ValueError("Select between one and three unique citation IDs")
         if any(not isinstance(item, str) or len(item) != 16 or any(ch not in "0123456789abcdef" for ch in item.lower()) for item in citation_ids):
             raise ValueError("Citation ID is invalid")
-        if self._client is None:
-            self._client = httpx.AsyncClient(
-                timeout=self.timeout_seconds, follow_redirects=False, trust_env=False
-            )
-        response = await self._client.post(
+        payload = await self._post_bounded_json(
             self.evidence_url,
-            headers={"X-Research-Gateway-Token": self.service_token},
-            json={"task_id": task_id, "citation_ids": list(citation_ids)},
+            {"task_id": task_id, "citation_ids": list(citation_ids)},
         )
-        response.raise_for_status()
-        if len(response.content) > self.max_response_bytes:
-            raise ValueError("Research evidence response exceeds its configured limit")
-        payload = response.json()
-        if not isinstance(payload, dict) or set(payload) != {"results"} or not isinstance(payload["results"], list):
+        if set(payload) != {"results"} or not isinstance(payload["results"], list):
             raise ValueError("Research gateway returned malformed evidence")
         if len(payload["results"]) != len(citation_ids):
             raise ValueError("Research gateway returned an incomplete evidence set")
