@@ -35,3 +35,35 @@ The container health check only verifies that the private service process respon
 It does not prove that provider credentials, NOTES-MAKER authentication, or
 live generation are working. Use the authenticated end-to-end smoke test before
 enabling the backend feature flag in a production environment.
+
+## Browser worker network boundary
+
+The browser worker must be a separate deployment unit from both NOTES-MAKER
+and the agent service. Do not attach it to a network with a default internet
+route. Its only allowed egress is the private browser-gateway API. The gateway
+must be the only component permitted to contact approved research hosts, and
+must itself use the pinned research transport and domain/robots/terms policy.
+
+The repository now provides the authenticated gateway API factory and remote
+worker client in `agent_ecosystem.remote_browser_gateway`. Compose the API with
+a trusted `BrowserNetworkGateway` in the gateway process, and configure the
+worker renderer with `RemoteBrowserNetworkGateway`. Use a dedicated random
+32+ character secret distinct from the NOTES-MAKER service token. For remote
+deployments, require TLS between worker and gateway.
+
+Required network policy (illustrative; adapt to your orchestrator):
+
+- Browser worker: deny all ingress except the private worker API listener;
+  deny all egress except TCP to the gateway service address and port.
+- Gateway: allow ingress only from the browser worker identity;
+  allow egress only to the approved research destinations and DNS resolver.
+- Agent service: do not expose the browser gateway to public ingress.
+- Browser worker: no mounted secrets other than its gateway credential;
+  never mount model-provider credentials, NOTES-MAKER tokens, or checkpoint DB.
+
+A Docker network marked `internal` is a useful baseline for the worker, but
+verify the actual host/orchestrator routing and firewall behavior. Do not rely
+on Playwright route interception, container labels, or this illustrative list
+as proof of egress isolation. The separate Chromium image and concrete
+Kubernetes/Compose network policy are not yet part of this change; deployment
+must not enable browser rendering until those controls are installed and tested.
