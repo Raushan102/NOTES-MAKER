@@ -101,7 +101,9 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
     """Build a runtime from trusted config and provider credentials in environment."""
     registry_store = ModelRegistryStore(settings.model_config_path)
     initial_registry = registry_store.get()
-    providers = build_langchain_providers(initial_registry)
+    providers = build_langchain_providers(
+        initial_registry, registry_source=registry_store
+    )
     model_router = ModelRouter(registry_store, providers)
     settings.checkpoint_db_path.parent.mkdir(parents=True, exist_ok=True)
     checkpoint_store = SQLiteCheckpointStore(settings.checkpoint_db_path)
