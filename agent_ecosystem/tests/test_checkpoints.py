@@ -171,3 +171,68 @@ async def test_parent_and_all_planned_children_are_checkpointed(tmp_path):
     assert child_checkpoint is not None
     assert child_checkpoint.parent_task_id == root.task_id
     assert child_checkpoint.status == TaskStatus.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_resume_parent_reuses_completed_children_and_runs_only_pending_children(tmp_path):
+    store = SQLiteCheckpointStore(tmp_path / "tasks.sqlite3")
+    agents = AgentRegistry()
+    calls = []
+
+    async def worker(task):
+        calls.append(task.task_id)
+        return {"value": task.input["value"]}
+
+    agents.register(AgentRole("worker", "worker", frozenset({"text"}), frozenset(), worker))
+    parent = Task("parent task", {}, status=TaskStatus.RUNNING)
+    completed = Task(
+        "first child", {"value": "already done"}, parent_task_id=parent.task_id,
+        assigned_role="worker", status=TaskStatus.COMPLETED, retry_safe=True,
+        output={"value": "already done"},
+    )
+    pending = Task(
+        "second child", {"value": "new work"}, parent_task_id=parent.task_id,
+        assigned_role="worker", status=TaskStatus.QUEUED, retry_safe=True,
+    )
+    parent.output = {
+        "plan_summary": "two children",
+        "subtask_ids": [completed.task_id, pending.task_id],
+    }
+    store.save(parent)
+    store.save(completed)
+    store.save(pending)
+
+    results = await MasterOrchestrator(agents, checkpoint_store=store).resume_task(parent.task_id)
+
+    assert results == [{"value": "already done"}, {"value": "new work"}]
+    assert calls == [pending.task_id]
+    final_parent = store.load(parent.task_id)
+    assert final_parent is not None
+    assert final_parent.status == TaskStatus.COMPLETED
+    assert final_parent.output["results"] == results
+
+
+@pytest.mark.asyncio
+async def test_resume_parent_blocks_unsafe_running_child_without_replaying_it(tmp_path):
+    store = SQLiteCheckpointStore(tmp_path / "tasks.sqlite3")
+    agents = AgentRegistry()
+    calls = []
+
+    async def worker(task):
+        calls.append(task.task_id)
+        return {"done": True}
+
+    agents.register(AgentRole("worker", "worker", frozenset({"text"}), frozenset(), worker))
+    parent = Task("parent task", {}, status=TaskStatus.RUNNING)
+    child = Task(
+        "possibly side-effecting child", {}, parent_task_id=parent.task_id,
+        assigned_role="worker", status=TaskStatus.RUNNING, retry_safe=False,
+    )
+    parent.output = {"plan_summary": "one child", "subtask_ids": [child.task_id]}
+    store.save(parent)
+    store.save(child)
+
+    report = await MasterOrchestrator(agents, checkpoint_store=store).resume_task(parent.task_id)
+
+    assert report.summary == f"Child task {child.task_id} cannot be safely restored"
+    assert calls == []
