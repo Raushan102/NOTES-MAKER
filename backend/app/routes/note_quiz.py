@@ -49,6 +49,26 @@ def _attempt_out(row: NoteQuizAttempt) -> dict[str, Any]:
     }
 
 
+def _attempt_with_performance(db: Session, row: NoteQuizAttempt) -> dict[str, Any]:
+    output = _attempt_out(row)
+    performance = db.scalar(
+        select(NoteTopicPerformance).where(
+            NoteTopicPerformance.owner_id == row.owner_id,
+            NoteTopicPerformance.note_id == row.note_id,
+            NoteTopicPerformance.topic_id == row.topic_id,
+            NoteTopicPerformance.content_version == row.content_version,
+        )
+    )
+    if performance is not None:
+        output["performance"] = {
+            "answers": performance.answers,
+            "score": round(performance.score, 4),
+            "is_weak": performance.is_weak,
+            "is_mastered": performance.is_mastered,
+        }
+    return output
+
+
 def _refresh_topic_performance(
     db: Session, *, owner_id: str, note_id: int, topic_id: int, content_version: int
 ) -> NoteTopicPerformance:
@@ -219,7 +239,7 @@ def submit_note_topic_quiz(
                 or existing.answers != payload.answers
             ):
                 raise HTTPException(status_code=409, detail="This idempotency key was already used for another submission.")
-            return _attempt_out(existing)
+            return _attempt_with_performance(db, existing)
 
     score, results = _grade(questions, payload.answers)
     row = NoteQuizAttempt(
@@ -260,17 +280,10 @@ def submit_note_topic_quiz(
                 and existing.content_version == selected_version
                 and existing.answers == payload.answers
             ):
-                return _attempt_out(existing)
+                return _attempt_with_performance(db, existing)
         raise HTTPException(status_code=409, detail="The quiz attempt could not be saved. Please retry.")
     db.refresh(row)
-    output = _attempt_out(row)
-    output["performance"] = {
-        "answers": performance.answers,
-        "score": round(performance.score, 4),
-        "is_weak": performance.is_weak,
-        "is_mastered": performance.is_mastered,
-    }
-    return output
+    return _attempt_with_performance(db, row)
 
 
 @router.get("/{note_id}/topics/{topic_id}/quiz/attempts/{attempt_id}")
