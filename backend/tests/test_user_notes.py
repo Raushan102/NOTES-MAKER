@@ -88,9 +88,11 @@ def test_note_metadata_patch_preserves_existing_instructions(client):
         "title": "Economics",
         "subject": "Economics",
         "instructions": {"language": "English", "learner_level": "beginner"},
+        "note_data": {"schema_version": 999},
     })
     assert created.status_code == 201, created.text
     note_id = created.json()["id"]
+    assert created.json()["note_data"]["schema_version"] == 1
 
     updated = client.patch(
         f"/api/notes/{note_id}",
