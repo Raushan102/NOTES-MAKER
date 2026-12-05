@@ -85,6 +85,31 @@ def _set_progress(
         db.commit()
 
 
+def _heartbeat_generation_job(job_id: int, owner_id: str) -> bool:
+    """Refresh a live worker lease without changing user-visible progress."""
+    with owner_session(owner_id) as db:
+        job = db.scalar(
+            select(NoteGenerationJob).where(
+                NoteGenerationJob.id == job_id,
+                NoteGenerationJob.owner_id == owner_id,
+            ).with_for_update()
+        )
+        if job is None or job.status != "generating":
+            return False
+        job.updated_at = utcnow()
+        db.commit()
+        return True
+
+
+async def _heartbeat_generation_job_loop(job_id: int, owner_id: str) -> None:
+    """Keep long-running provider calls from being mistaken for crashed jobs."""
+    while True:
+        await asyncio.sleep(30)
+        active = await asyncio.to_thread(_heartbeat_generation_job, job_id, owner_id)
+        if not active:
+            return
+
+
 def _language_name(value: Any) -> str:
     if not isinstance(value, str) or not value.strip():
         return "English"
@@ -287,18 +312,28 @@ async def run_note_generation_job(
                 service_token=settings.agent_ecosystem_service_token.get_secret_value(),
                 timeout_seconds=settings.agent_ecosystem_timeout_seconds,
             )
+            heartbeat = asyncio.create_task(
+                _heartbeat_generation_job_loop(job_id, owner_id)
+            )
             try:
-                receipt = await client.generate_topic(
-                    job_id=job_id,
-                    note_id=note_id,
-                    topic_id=topic_id,
-                    expected_content_version=expected_content_version,
-                    access_token=access_token,
-                )
-            except Exception as exc:
-                raise ConflictError(
-                    "The agent ecosystem could not complete topic generation. You can retry this job."
-                ) from exc
+                try:
+                    receipt = await client.generate_topic(
+                        job_id=job_id,
+                        note_id=note_id,
+                        topic_id=topic_id,
+                        expected_content_version=expected_content_version,
+                        access_token=access_token,
+                    )
+                except Exception as exc:
+                    raise ConflictError(
+                        "The agent ecosystem could not complete topic generation. You can retry this job."
+                    ) from exc
+            finally:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
             expected_saved_version = (expected_content_version or 0) + 1
             if receipt["saved"]["version"] != expected_saved_version:
                 raise ConflictError(
