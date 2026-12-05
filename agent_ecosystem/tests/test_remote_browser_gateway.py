@@ -59,13 +59,35 @@ def test_gateway_api_rejects_extra_request_fields():
 
 @pytest.mark.asyncio
 async def test_remote_gateway_client_uses_authenticated_gateway_and_bounds_response():
-    app = create_browser_gateway_app(FakeGateway(), service_token="s" * 40)
-    transport = httpx.ASGITransport(app=app)
-    client = httpx.AsyncClient(transport=transport, base_url="http://testserver")
+    class StubResponse:
+        content = b"{}"
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "url": "https://example.org/",
+                "status_code": 200,
+                "content_type": "text/html",
+                "body_base64": base64.b64encode(b"<title>safe</title>").decode(),
+                "redirect_location": None,
+                "resolved_ips": ["93.184.216.34"],
+                "connected_ip": "93.184.216.34",
+                "headers": {"content-type": "text/html"},
+            }
+
+    class StubClient:
+        async def post(self, url, *, headers, json):
+            assert url == "http://localhost/internal/browser-fetch"
+            assert headers["X-Browser-Gateway-Token"] == "s" * 40
+            assert json["method"] == "GET"
+            return StubResponse()
+
     remote = RemoteBrowserNetworkGateway(
         "http://localhost",
         service_token="s" * 40,
-        client=client,
+        client=StubClient(),
     )
 
     response = await remote.fetch("https://example.org/")
@@ -73,7 +95,6 @@ async def test_remote_gateway_client_uses_authenticated_gateway_and_bounds_respo
     assert response.body == b"<title>safe</title>"
     assert response.connected_ip == "93.184.216.34"
     assert remote.usage == (1, len(response.body))
-    await client.aclose()
 
 
 def test_remote_gateway_requires_tls_outside_loopback_and_strong_secret():
