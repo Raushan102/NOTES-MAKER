@@ -139,7 +139,8 @@ def create_app(
         if note_id < 1 or topic_id < 1:
             raise HTTPException(status_code=422, detail="Note and topic IDs must be positive")
         if not x_agent_service_token or not hmac.compare_digest(
-            x_agent_service_token, chosen_settings.service_token
+            x_agent_service_token.encode("utf-8"),
+            chosen_settings.service_token.encode("utf-8"),
         ):
             raise HTTPException(status_code=401, detail="Unauthorized")
         if not authorization or not authorization.startswith("Bearer "):
