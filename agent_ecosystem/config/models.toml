@@ -22,16 +22,12 @@ preferred = ["gemini_flash"]
 
 [roles.planner]
 preferred = ["gemini_flash"]
-fallback = ["demo_backup"]
 
 [roles.worker]
 preferred = ["gemini_flash"]
-fallback = ["demo_backup"]
 
 [roles.verifier]
 preferred = ["gemini_flash"]
-fallback = ["demo_backup"]
 
 [roles.master]
 preferred = ["gemini_flash"]
-fallback = ["demo_backup"]
