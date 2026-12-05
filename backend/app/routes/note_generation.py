@@ -28,7 +28,7 @@ from app.note_models import (
 )
 from app.services.note_quiz_keys import split_quiz_content
 from app.schemas.note_generation import NoteGenerationJobOut, NoteGenerationRequest
-from app.services.note_generation_jobs import owner_session, schedule_note_generation_job
+from app.services.note_generation_jobs import _event, owner_session, schedule_note_generation_job
 from app.sse import SSE_HEADERS, sse
 
 router = APIRouter(prefix="/notes", tags=["private note generation"])
