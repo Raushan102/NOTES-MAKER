@@ -18,6 +18,7 @@ from .tasks import Task, TaskStatus
 class TaskCheckpoint:
     task_id: str
     parent_task_id: str | None
+    assigned_role: str | None
     goal: str
     input: dict[str, Any]
     required_capabilities: tuple[str, ...]
@@ -71,6 +72,7 @@ class SQLiteCheckpointStore:
                 CREATE TABLE IF NOT EXISTS ecosystem_task_checkpoints (
                     task_id TEXT PRIMARY KEY,
                     parent_task_id TEXT,
+                    assigned_role TEXT,
                     goal TEXT NOT NULL,
                     input_json TEXT NOT NULL,
                     required_capabilities_json TEXT NOT NULL,
@@ -83,6 +85,13 @@ class SQLiteCheckpointStore:
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
+            )
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(ecosystem_task_checkpoints)")}
+            if "assigned_role" not in columns:
+                connection.execute("ALTER TABLE ecosystem_task_checkpoints ADD COLUMN assigned_role TEXT")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ecosystem_checkpoints_parent "
+                "ON ecosystem_task_checkpoints(parent_task_id, updated_at)"
             )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_ecosystem_checkpoints_status "
@@ -117,12 +126,13 @@ class SQLiteCheckpointStore:
             connection.execute(
                 """
                 INSERT INTO ecosystem_task_checkpoints (
-                    task_id, parent_task_id, goal, input_json,
+                    task_id, parent_task_id, assigned_role, goal, input_json,
                     required_capabilities_json, allowed_tools_json, retry_safe,
                     status, output_json, errors_json, revision, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(task_id) DO UPDATE SET
                     parent_task_id=excluded.parent_task_id,
+                    assigned_role=excluded.assigned_role,
                     goal=excluded.goal,
                     input_json=excluded.input_json,
                     required_capabilities_json=excluded.required_capabilities_json,
@@ -135,7 +145,7 @@ class SQLiteCheckpointStore:
                     updated_at=CURRENT_TIMESTAMP
                 """,
                 (
-                    task.task_id, task.parent_task_id, task.goal,
+                    task.task_id, task.parent_task_id, task.assigned_role, task.goal,
                     payload["input_json"], payload["required_capabilities_json"],
                     payload["allowed_tools_json"], int(task.retry_safe),
                     task.status.value, payload["output_json"],
@@ -151,6 +161,7 @@ class SQLiteCheckpointStore:
         return TaskCheckpoint(
             task_id=row["task_id"],
             parent_task_id=row["parent_task_id"],
+            assigned_role=row["assigned_role"],
             goal=row["goal"],
             input=json.loads(row["input_json"]),
             required_capabilities=tuple(json.loads(row["required_capabilities_json"])),
@@ -192,6 +203,7 @@ class SQLiteCheckpointStore:
             input=checkpoint.input,
             task_id=checkpoint.task_id,
             parent_task_id=checkpoint.parent_task_id,
+            assigned_role=checkpoint.assigned_role,
             required_capabilities=frozenset(checkpoint.required_capabilities),
             allowed_tools=frozenset(checkpoint.allowed_tools),
             retry_safe=checkpoint.retry_safe,
@@ -199,6 +211,18 @@ class SQLiteCheckpointStore:
             output=checkpoint.output,
             errors=list(checkpoint.errors),
         )
+
+    def list_children(self, parent_task_id: str, limit: int = 1000) -> list[TaskCheckpoint]:
+        """Return a parent's children in durable creation order."""
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM ecosystem_task_checkpoints WHERE parent_task_id = ? "
+                "ORDER BY rowid ASC LIMIT ?",
+                (parent_task_id, limit),
+            ).fetchall()
+        return [self._from_row(row) for row in rows]
 
     def list_incomplete(self, limit: int = 100) -> list[TaskCheckpoint]:
         if not 1 <= limit <= 1000:
