@@ -23,6 +23,7 @@ class Task:
     input: dict[str, Any]
     task_id: str = field(default_factory=lambda: str(uuid4()))
     parent_task_id: str | None = None
+    assigned_role: str | None = None
     required_capabilities: frozenset[str] = frozenset({"text"})
     allowed_tools: frozenset[str] = frozenset()
     # Retry only when the handler is explicitly safe to execute more than once.
