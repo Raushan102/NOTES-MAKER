@@ -100,7 +100,7 @@ async def test_build_generation_bridge_registers_research_search_with_dual_grant
         ToolGrant(role_tools=tools, task_tools=tools, task_id="task-a", parent_task_id="root-a"),
     )
     assert result["results"][0]["citation_id"] == "a" * 16
-    assert len(result["results"][0]["snippet"]) == 1200
+    assert len(result["results"][0]["snippet"]) == 2500
     assert fake_search.calls == [("agent orchestration", "task-a", "root-a", ("arxiv",), 1)]
 
     fetched = await executor.invoke(
