@@ -45,12 +45,19 @@ class AgentEcosystemClient:
             raise ValueError("timeout_seconds must be positive")
 
     async def generate_topic(
-        self, *, note_id: int, topic_id: int, access_token: str
+        self, *, note_id: int, topic_id: int, expected_content_version: int,
+        access_token: str
     ) -> dict[str, Any]:
         if isinstance(note_id, bool) or not isinstance(note_id, int) or note_id < 1:
             raise ValueError("note_id must be a positive integer")
         if isinstance(topic_id, bool) or not isinstance(topic_id, int) or topic_id < 1:
             raise ValueError("topic_id must be a positive integer")
+        if (
+            isinstance(expected_content_version, bool)
+            or not isinstance(expected_content_version, int)
+            or expected_content_version < 0
+        ):
+            raise ValueError("expected_content_version must be a non-negative integer")
         if not isinstance(access_token, str) or not access_token.strip():
             raise ValueError("A current user access token is required")
 
@@ -70,7 +77,11 @@ class AgentEcosystemClient:
                 trust_env=False,
                 transport=self.transport,
             ) as client:
-                response = await client.post(url, headers=headers, json={})
+                response = await client.post(
+                    url,
+                    headers=headers,
+                    json={"expected_content_version": expected_content_version},
+                )
         except httpx.HTTPError as exc:
             raise AgentEcosystemError("The private agent ecosystem service could not be reached") from exc
 
