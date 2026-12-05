@@ -261,3 +261,73 @@ def test_generation_endpoint_schedules_the_persisted_job(client, monkeypatch):
     assert repeated.status_code == 202
     assert repeated.json()["id"] == response.json()["id"]
     assert scheduled == [(response.json()["id"], USER_A)]
+
+
+
+def test_private_agent_progress_callback_requires_service_secret_and_is_monotonic(client, monkeypatch):
+    from types import SimpleNamespace
+    from pydantic import SecretStr
+    from app.db import SessionLocal
+    from app.note_models import NoteGenerationJob, NoteTopic
+    from app.routes import note_generation
+
+    monkeypatch.setattr(
+        note_generation,
+        "schedule_note_generation_job",
+        lambda *_args, **_kwargs: None,
+    )
+    note_id, topic_id = create_note_with_syllabus(client, monkeypatch)
+    queued = client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/generate",
+        json={},
+    )
+    assert queued.status_code == 202
+    job_id = queued.json()["id"]
+
+    with SessionLocal() as db:
+        job = db.query(NoteGenerationJob).filter_by(id=job_id).one()
+        topic = db.query(NoteTopic).filter_by(id=topic_id).one()
+        job.status = "generating"
+        job.stage = "Generating with the agent ecosystem"
+        job.progress = 15
+        topic.generation_status = "generating"
+        db.commit()
+
+    monkeypatch.setattr(
+        note_generation,
+        "get_settings",
+        lambda: SimpleNamespace(
+            agent_ecosystem_enabled=True,
+            agent_ecosystem_service_token=SecretStr("s" * 40),
+        ),
+    )
+    endpoint = f"/api/notes/{note_id}/generation-jobs/{job_id}/agent-progress"
+    denied = client.post(
+        endpoint,
+        headers={"X-Agent-Service-Token": "wrong"},
+        json={"stage": "Planning the task", "progress": 20},
+    )
+    assert denied.status_code == 401
+
+    updated = client.post(
+        endpoint,
+        headers={"X-Agent-Service-Token": "s" * 40},
+        json={"stage": "Executing planned work packages", "progress": 35},
+    )
+    assert updated.status_code == 204
+
+    # A delayed callback must never move progress backwards.
+    delayed = client.post(
+        endpoint,
+        headers={"X-Agent-Service-Token": "s" * 40},
+        json={"stage": "Planning the task", "progress": 20},
+    )
+    assert delayed.status_code == 204
+
+    authenticate(USER_A)
+    status_response = client.get(
+        f"/api/notes/{note_id}/generation-jobs/{job_id}"
+    )
+    assert status_response.status_code == 200
+    assert status_response.json()["progress"] == 35
+    assert status_response.json()["stage"] == "Planning the task"
