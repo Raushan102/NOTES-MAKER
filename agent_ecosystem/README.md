@@ -379,10 +379,13 @@ worker role only and still require the trusted task-level grant. The runtime
 passes the worker's task ID to trusted handlers through a separate execution
 context; models cannot supply or override it.
 
-A search result is associated with the task that requested it. The gateway's
-`POST /internal/research-evidence` endpoint returns stored content and
-provenance only when every requested citation ID belongs to that exact task.
-Unknown and cross-task citations return the same not-found response. Retrieval
+A search result is associated with the worker task that requested it and its
+immediate parent task, when present. This lets the parent synthesis task
+retrieve evidence gathered by its workers, while sibling workers cannot read
+one another's evidence. The gateway's `POST /internal/research-evidence`
+endpoint returns stored content and provenance only when every requested
+citation ID belongs to the requesting task. Unknown and cross-task citations
+return the same not-found response. Retrieval
 is limited to one to three IDs per call and 6,000 characters per source. The
 agent tool accepts citation IDs only; it does not accept a task ID, database
 path, SQL, or arbitrary URL. Agents can select `mediawiki`, `arxiv`, and/or
