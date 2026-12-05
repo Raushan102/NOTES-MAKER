@@ -64,6 +64,45 @@ Required network policy (illustrative; adapt to your orchestrator):
 A Docker network marked `internal` is a useful baseline for the worker, but
 verify the actual host/orchestrator routing and firewall behavior. Do not rely
 on Playwright route interception, container labels, or this illustrative list
-as proof of egress isolation. The separate Chromium image and concrete
-Kubernetes/Compose network policy are not yet part of this change; deployment
-must not enable browser rendering until those controls are installed and tested.
+as proof of egress isolation. Build the dedicated worker image separately:
+
+```sh
+docker build -f agent_ecosystem/Dockerfile.browser-worker -t notes-browser-worker .
+```
+
+Run it with the variables from `browser-worker.env.example`, supplied by your
+secret manager. The worker exposes port 8020 only on a private network. The
+calling orchestrator must use `BROWSER_WORKER_TOKEN` to call
+`POST /internal/render`; the worker uses its distinct
+`BROWSER_GATEWAY_TOKEN` only when calling the gateway. Do not expose this API
+to the public internet.
+
+Example Docker network attachment (illustrative):
+
+```yaml
+networks:
+  browser_private:
+    internal: true
+services:
+  browser-worker:
+    image: notes-browser-worker
+    env_file: browser-worker.env
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid
+    networks: [browser_private]
+    # No published ports. Only a private caller/gateway network may connect.
+```
+
+Attach the gateway to `browser_private` plus a separately controlled egress
+network. Do not attach the worker to that egress network. Apply a host or
+orchestrator firewall that denies all worker egress except the gateway address;
+verify this from inside the running worker with an explicit negative test
+(public DNS and direct HTTPS must fail while gateway calls succeed).
+
+The Chromium image, worker API, and network topology template are now included.
+The gateway's concrete deployment composition and platform firewall policy remain
+environment-specific and must be installed and tested before enabling browser rendering.
