@@ -115,10 +115,12 @@ class SearchCatalog:
     ) -> CatalogSearchResponse:
         request = SearchRequest(query=query, max_results=max_results)
         selected = provider_names or tuple(self.providers)
-        if not selected or len(selected) > len(self.providers):
+        if not selected:
             raise ValueError("Select one or more configured providers")
         if len(set(selected)) != len(selected):
             raise ValueError("Duplicate provider names are not allowed")
+        if len(selected) > len(self.providers):
+            raise ValueError("Select no more than the configured provider count")
         unknown = set(selected) - self.providers.keys()
         if unknown:
             raise ValueError("Unknown search provider requested")
@@ -179,6 +181,6 @@ class SearchCatalog:
             if len(results) >= max_results:
                 break
 
-        if not results and errors:
+        if not results and len(errors) == len(selected):
             raise SearchCatalogError("All selected search providers failed")
         return CatalogSearchResponse(tuple(results), errors)
