@@ -165,7 +165,7 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
             query = arguments.get("query")
             if not isinstance(query, str) or not 2 <= len(query.strip()) <= 1000:
                 raise ValueError("research.search requires a query between 2 and 1000 characters")
-            providers = arguments.get("providers", [])
+            providers = arguments.get("providers", ["mediawiki", "arxiv", "crossref"])
             if (
                 not isinstance(providers, list)
                 or len(providers) > 3
@@ -175,6 +175,10 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
             max_results = arguments.get("max_results", 6)
             if not isinstance(max_results, int) or isinstance(max_results, bool) or not 1 <= max_results <= 8:
                 raise ValueError("research.search max_results must be between 1 and 8")
+            # Image metadata is larger than text snippets; keep image searches
+            # to four results so full attribution survives the tool budget.
+            if "commons_images" in providers:
+                max_results = min(max_results, 4)
             response = await research_client.search(
                 query.strip(), task_id=context.task_id, parent_task_id=context.parent_task_id, providers=tuple(providers), max_results=max_results
             )
@@ -185,7 +189,7 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
                         **item,
                         "url": item["url"][:1000],
                         "title": item["title"][:300],
-                        "snippet": item["snippet"][:1200],
+                        "snippet": item["snippet"][:2500],
                         "publisher": item["publisher"][:100],
                     }
                     for item in response["results"]
