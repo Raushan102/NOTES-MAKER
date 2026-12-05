@@ -69,6 +69,18 @@ def safe_error_message(error: BaseException) -> str:
 
 
 def classify_failure(error: BaseException) -> FailureKind:
+    # ModelRoutingError carries provider-level attempt classifications. Preserve
+    # the most actionable transient category so orchestration can select the
+    # configured route-fallback recovery path.
+    attempts = getattr(error, \"attempts\", None)
+    if isinstance(attempts, list) and attempts:
+        kinds = {str(item.get(\"failure_kind\", \"\")) for item in attempts if isinstance(item, dict)}
+        if \"rate_limit\" in kinds:
+            return FailureKind.RATE_LIMIT
+        if \"provider_unavailable\" in kinds:
+            return FailureKind.PROVIDER_UNAVAILABLE
+        if \"timeout\" in kinds:
+            return FailureKind.TIMEOUT
     text = str(error).lower()
     if any(token in text for token in ("401", "invalid api key", "api key not valid", "unauthorized", "invalid credentials")):
         return FailureKind.INVALID_CREDENTIALS
