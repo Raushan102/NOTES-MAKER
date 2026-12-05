@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from contextlib import contextmanager
 from typing import Any, Iterator
 
@@ -362,7 +363,8 @@ def recover_interrupted_note_generation_jobs() -> int:
     with SessionLocal() as db:
         jobs = db.scalars(
             select(NoteGenerationJob).where(
-                NoteGenerationJob.status.in_(("queued", "generating"))
+                NoteGenerationJob.status.in_(("queued", "generating")),
+                NoteGenerationJob.updated_at < utcnow() - timedelta(minutes=10),
             )
         ).all()
         for job in jobs:
