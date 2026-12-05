@@ -121,7 +121,11 @@ class FakeLocator:
         self.action = action
 
     async def count(self):
-        return 1 if self.kind in {"input", "submit"} else 0
+        if self.kind in {"input", "submit"}:
+            return 1
+        if self.kind == "form-inputs":
+            return 1
+        return 0
 
     async def evaluate(self, _script):
         if self.kind == "input":
@@ -138,7 +142,9 @@ class FakeLocator:
             return FakeLocator(
                 kind="form", page=self.page, method=self.method, action=self.action
             )
-        if selector == 'input[type="password"]':
+        if selector == "input":
+            return FakeLocator(kind="form-inputs", page=self.page)
+        if selector == "select, textarea":
             return FakeLocator(kind="password", page=self.page)
         return FakeLocator(kind="submit", page=self.page)
 
