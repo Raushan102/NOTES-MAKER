@@ -642,7 +642,7 @@ Start the API:
 uvicorn app.main:app --reload
 ```
 
-For Supabase PostgreSQL, run migrations 001, 002, 003, 004 and 005 in order in the SQL
+For Supabase PostgreSQL, run migrations 001, 002, 003, 004, 005 and 006 in order in the SQL
 Editor before starting this backend version. PostgreSQL startup creates only
 legacy demo tables; private-note tables are migration-managed and startup
 refuses to run if the migration marker is missing. Keep the API running while
@@ -769,6 +769,24 @@ Queued jobs are resumed when the backend starts. An in-flight job that has not
 updated its progress for ten minutes is treated as interrupted and marked
 failed, so the topic can be retried without losing earlier content.
 
+
+### Take a quiz and review an attempt
+
+- `GET /api/notes/{note_id}/topics/{topic_id}/quiz` returns question text and options only. It never returns the correct option or explanation before submission.
+- `POST /api/notes/{note_id}/topics/{topic_id}/quiz/attempts` submits answers and returns the server-calculated score, correct options, explanations and any matching misconception feedback.
+- `GET /api/notes/{note_id}/topics/{topic_id}/quiz/attempts/{attempt_id}` retrieves that owner's saved attempt.
+
+Submit zero-based question indexes and option indexes. Omitted questions count as unanswered. An optional UUID `idempotency_key` makes retries safe: repeating the same request returns the original attempt, while reusing the key with different answers returns HTTP 409. An optional `content_version` lets a student explicitly attempt a historical quiz revision; without it, the topic must belong to the current syllabus. Attempts are permanently tied to the exact content revision used for grading.
+
+Example:
+
+```json
+{
+  "answers": {"0": 2, "1": 0, "2": 3},
+  "idempotency_key": "e8c4b9c1-1a27-4d51-a0b0-8dd63cda0e7a"
+}
+```
+
 ### Reading progress
 
 - `PUT /api/notes/{note_id}/topics/{topic_id}/reading-progress` — save percentage, status and last section.
@@ -781,14 +799,15 @@ Reading progress and reading events are stored separately from generated topic c
 
 ### Database migration
 
-For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001, 002, 003, 004 and 005 in order in the
+For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001, 002, 003, 004, 005 and 006 in order in the
 Supabase SQL Editor. Migration 003 adds composite foreign keys that ensure
 units, topic placements, content revisions and reading progress cannot connect
 records belonging to different notes or syllabus versions. Migration 004 links
 content revisions to the syllabus version that produced them and adds unique
 position constraints for root and nested topics. Migration 005 adds durable
-owner-scoped generation jobs and replayable progress events with RLS. The backend
-checks migration level 5 before serving requests. Do not run these migrations against a live
+owner-scoped generation jobs and replayable progress events with RLS. Migration 006
+adds owner-scoped quiz attempts and server-graded results with RLS. The backend
+checks migration level 6 before serving requests. Do not run these migrations against a live
 database until the schema has been reviewed and backed up.
 
 The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend is not connected to the private-note generation API yet.
