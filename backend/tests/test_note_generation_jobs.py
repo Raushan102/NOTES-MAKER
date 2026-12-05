@@ -1,0 +1,162 @@
+"""Integration tests for authenticated private note-topic generation jobs."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.auth import get_current_user
+from app.main import app
+from app.schemas.note_hierarchy import NoteSyllabusPlan, NoteUnitPlan, NoteTopicPlan
+from tests.fakes import FakeLLM, make_question
+
+
+USER_A = "33333333-3333-4333-8333-333333333333"
+USER_B = "44444444-4444-4444-8444-444444444444"
+
+
+@pytest.fixture
+def client():
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.pop(get_current_user, None)
+
+
+def authenticate(user_id: str) -> None:
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": user_id,
+        "email": f"{user_id}@example.com",
+        "role": "authenticated",
+    }
+
+
+def install_generation_fake(monkeypatch):
+    from app.llm import factory
+
+    fake = FakeLLM()
+    fake.answer("Notes", {
+        "title": "ERP Basics",
+        "sections": [
+            {
+                "heading": f"Section {index}",
+                "body": "Enterprise resource planning connects business activities through shared information.",
+                "example": "A sales order updates inventory and finance records.",
+            }
+            for index in range(1, 4)
+        ],
+        "key_points": [
+            "ERP integrates business processes.",
+            "Departments work with shared data.",
+            "Modules support different business functions.",
+        ],
+    })
+    fake.answer("QuestionSet", {
+        "questions": [
+            make_question(f"ERP concept question number {index}?", index % 4)
+            for index in range(5)
+        ]
+    })
+    fake.answer("NoteGenerationReview", {
+        "notes_ok": True,
+        "questions_ok": True,
+        "issues": [],
+    })
+    monkeypatch.setattr(factory, "get_llm", lambda role, model=None: fake)
+    return fake
+
+
+def create_note_with_syllabus(client, monkeypatch, owner_id=USER_A):
+    from app.routes import note_hierarchy
+
+    async def fake_syllabus(*_args, **_kwargs):
+        return NoteSyllabusPlan(units=[
+            NoteUnitPlan(title="Enterprise Systems", topics=[
+                NoteTopicPlan(title="ERP Basics"),
+            ]),
+        ])
+
+    monkeypatch.setattr(note_hierarchy, "call_structured", fake_syllabus)
+    authenticate(owner_id)
+    created = client.post("/api/notes", json={
+        "title": "Management Information Systems",
+        "note_data": {"metadata": {"subject": "ERP", "language": "English"}},
+    })
+    assert created.status_code == 201, created.text
+    note_id = created.json()["id"]
+    syllabus = client.post(
+        f"/api/notes/{note_id}/syllabus",
+        json={
+            "text": "Unit 1: Enterprise Systems\n- ERP Basics",
+            "instructions": {"style": "simple", "learner_level": "beginner"},
+        },
+    )
+    assert syllabus.status_code == 201, syllabus.text
+    topic_id = syllabus.json()["units"][0]["topics"][0]["topic_id"]
+    return note_id, topic_id
+
+
+def test_private_note_topic_generation_saves_one_version_and_events(client, monkeypatch):
+    fake = install_generation_fake(monkeypatch)
+    note_id, topic_id = create_note_with_syllabus(client, monkeypatch)
+
+    queued = client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/generate",
+        json={},
+    )
+    assert queued.status_code == 202, queued.text
+    job_id = queued.json()["id"]
+
+    job = client.get(f"/api/notes/{note_id}/generation-jobs/{job_id}")
+    assert job.status_code == 200
+    assert job.json()["status"] == "completed"
+    assert job.json()["progress"] == 100
+
+    structure = client.get(f"/api/notes/{note_id}/structure")
+    topic = structure.json()["units"][0]["topics"][0]
+    assert topic["generation"]["status"] == "completed"
+    assert topic["generation"]["content_version"] == 1
+    assert topic["content"]["notes"]["title"] == "ERP Basics"
+    assert len(topic["content"]["questions"]["questions"]) == 5
+
+    from app.db import SessionLocal
+    from app.note_models import NoteGenerationEvent, NoteGenerationJob, NoteTopicContentVersion
+
+    with SessionLocal() as db:
+        assert db.query(NoteGenerationJob).filter_by(id=job_id).count() == 1
+        events = db.query(NoteGenerationEvent).filter_by(job_id=job_id).all()
+        revisions = db.query(NoteTopicContentVersion).filter_by(topic_id=topic_id).all()
+    assert [event.event_type for event in events][0] == "queued"
+    assert events[-1].event_type == "completed"
+    assert len(revisions) == 1
+    assert fake.calls_for("AnswerCheckOutput") == 1
+
+
+def test_note_generation_jobs_are_private_to_the_note_owner(client, monkeypatch):
+    note_id, topic_id = create_note_with_syllabus(client, monkeypatch)
+    authenticate(USER_B)
+
+    response = client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/generate",
+        json={},
+    )
+    assert response.status_code == 404
+    assert client.get(f"/api/notes/{note_id}/generation-jobs/1").status_code == 404
+
+
+def test_generation_does_not_replace_existing_content_without_force(client, monkeypatch):
+    install_generation_fake(monkeypatch)
+    note_id, topic_id = create_note_with_syllabus(client, monkeypatch)
+
+    first = client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/generate",
+        json={},
+    )
+    assert first.status_code == 202
+    second = client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/generate",
+        json={},
+    )
+    assert second.status_code == 200
+    assert second.json()["id"] == 0
+    assert second.json()["content"]["notes"]["title"] == "ERP Basics"
