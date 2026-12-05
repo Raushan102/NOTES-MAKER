@@ -15,13 +15,15 @@ async def run_api_smoke(
     *, base_url: str, access_token: str, note_id: int, topic_id: int
 ) -> dict[str, Any]:
     api = NotesMakerAPIClient(NotesMakerAPIConfig(base_url=base_url))
-    note, structure, topic = await asyncio.gather(
-        api.get_note(note_id, access_token=access_token),
+    structure, topic = await asyncio.gather(
         api.get_structure(note_id, access_token=access_token),
         api.get_topic(note_id, topic_id, access_token=access_token),
     )
-    if not all(isinstance(item, dict) for item in (note, structure, topic)):
+    if not all(isinstance(item, dict) for item in (structure, topic)):
         raise ValueError("NOTES-MAKER returned an invalid response shape")
+    if structure.get("note_id") != note_id:
+        raise ValueError("The structure does not belong to the requested note")
+    note = structure
     if topic.get("note_id") != note_id or topic.get("topic_id") != topic_id:
         raise ValueError("The topic does not belong to the requested note")
     generation = topic.get("generation")
