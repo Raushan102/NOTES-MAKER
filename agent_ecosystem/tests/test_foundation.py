@@ -490,3 +490,38 @@ async def test_chunk_handler_dispatches_only_validated_child_assignments():
 
     assert result == [[{"part": 1}, {"part": 2}]]
     assert task.status == TaskStatus.COMPLETED
+
+@pytest.mark.asyncio
+async def test_model_router_recovery_uses_configured_untried_fallback():
+    from agent_ecosystem.models import ModelRequest, ModelRoutingError
+    from agent_ecosystem.recovery import FailureIntelligenceEngine, FailureKind, RecoveryAction, classify_failure
+    from agent_ecosystem.recovery_handlers import RecoveryContext, RecoveryHandlerRegistry
+    from agent_ecosystem.router_recovery import register_model_router_fallback
+
+    registry = ModelRegistry.from_toml(CONFIG)
+    primary = FakeProvider(error=RuntimeError("503 provider unavailable"))
+    backup = FakeProvider("fallback response")
+    router = ModelRouter(registry, {"fake": primary, "backup": backup})
+    request = ModelRequest(role="general", messages=[{"role": "user", "content": "hello"}])
+
+    # Simulate the exhausted primary route with provider-level diagnostics.
+    error = ModelRoutingError("general", [{
+        "provider": "fake", "model": "primary-model",
+        "failure_kind": "provider_unavailable", "message": "unavailable"
+    }])
+    assert classify_failure(error) == FailureKind.PROVIDER_UNAVAILABLE
+
+    handlers = RecoveryHandlerRegistry()
+    register_model_router_fallback(handlers, router, lambda context: request)
+    task = Task(goal="generate a response", input={}, retry_safe=False)
+    plan = FailureIntelligenceEngine().plan(
+        task, error, model_fallback_available=handlers.has(RecoveryAction.ROUTE_FALLBACK)
+    )
+    assert plan.actions == (RecoveryAction.ROUTE_FALLBACK,)
+
+    context = RecoveryContext(task, "writer", error, plan)
+    response = await handlers.invoke(RecoveryAction.ROUTE_FALLBACK, context)
+    assert response.content == "fallback response"
+    assert response.provider == "backup"
+    assert len(primary.calls) == 0  # The failed provider is not replayed.
+    assert len(backup.calls) == 1
