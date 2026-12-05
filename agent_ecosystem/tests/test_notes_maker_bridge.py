@@ -139,3 +139,23 @@ async def test_bridge_applies_only_trusted_task_level_tool_grants():
         note_id=3, topic_id=9, access_token="token",
     )
     assert seen["allowed_tools"] == frozenset({"research.browser_render"})
+
+
+@pytest.mark.asyncio
+async def test_bridge_carries_visual_reference_and_animated_svg_requirements():
+    api = FakeAPI()
+    seen = {}
+
+    async def task_runner(task):
+        seen["contract"] = task.input["output_contract"]
+        return {"content": {"sections": []}}
+
+    bridge = NotesMakerGenerationBridge(api=api, task_runner=task_runner)
+    await bridge.generate_topic(
+        note_id=3, topic_id=9, access_token="token",
+    )
+
+    policy = seen["contract"]["visual_content_policy"]
+    assert any("reference image from the internet" in item for item in policy)
+    assert any("animated SVG" in item for item in policy)
+    assert any("typography and visual style" in item for item in policy)
