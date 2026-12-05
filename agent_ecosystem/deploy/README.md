@@ -225,7 +225,7 @@ The gateway also exposes authenticated
 `POST /internal/research-evidence`. It accepts a task ID and one to three
 citation IDs, and returns source content plus provenance only if every citation
 is linked to that task. A citation belonging to another task is indistinguishable
-from a missing citation (404). Retrieval is bounded to 3,500 content characters
+from a missing citation (404). Retrieval is bounded to 2,500 content characters
 per source and a small metadata set.
 
 The agent service registers `research.fetch_evidence` alongside
