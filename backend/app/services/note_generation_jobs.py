@@ -201,7 +201,6 @@ def _load_context(job_id: int, owner_id: str) -> dict[str, Any]:
             "topic_title": topic.title,
             "topic_path": path,
             "sibling_topics": sibling_titles,
-            "syllabus_text": syllabus.raw_text,
             "syllabus_version": syllabus.version,
             "instructions": instructions,
         }
