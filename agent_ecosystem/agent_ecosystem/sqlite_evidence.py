@@ -45,6 +45,11 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
         if not path.is_absolute():
             raise ValueError("Evidence database path must be absolute")
         path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            # Protect SQLite WAL/SHM sidecars as well as the main database file.
+            os.chmod(path.parent, 0o700)
+        except OSError:
+            pass
         self.db_path = str(path)
         self._initialize()
 
