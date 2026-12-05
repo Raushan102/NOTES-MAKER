@@ -153,6 +153,7 @@ class NotesMakerGenerationBridge:
                         "unverified factual claims",
                     ],
                     "visual_content_policy": [
+                        "When a visual reference is useful, search Wikimedia Commons with research.search and providers=[commons_images] before considering any diagram; use only results with a direct HTTPS image URL and identified license metadata.",
                         "Prefer a suitable existing reference image from the internet when it accurately matches the required subject; preserve its source and attribution metadata where the content schema supports them.",
                         "Do not replace a matching reference image with an invented custom illustration or diagram.",
                         "If no suitable reference image is available, omit the image or clearly flag the missing visual; do not invent a replacement image without explicit user approval.",

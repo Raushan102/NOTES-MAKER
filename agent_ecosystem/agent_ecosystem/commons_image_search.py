@@ -58,7 +58,7 @@ class CommonsImageSearchProvider:
             raise ValueError("Commons image search limits must be positive")
         canonical = canonicalize_source_url(api_url)
         parsed = urlsplit(canonical)
-        if parsed.hostname != "commons.wikimedia.org" or parsed.path.rstrip("/") != "/w/api.php":
+        if parsed.scheme != "https" or parsed.hostname != "commons.wikimedia.org" or parsed.path.rstrip("/") != "/w/api.php":
             raise ValueError("Commons image search must use the Wikimedia Commons Action API")
         self.fetcher = fetcher
         self.api_url = canonical
