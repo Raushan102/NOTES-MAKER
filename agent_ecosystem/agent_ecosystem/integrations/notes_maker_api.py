@@ -6,10 +6,10 @@ never reads the application database and never stores credentials in task state.
 from __future__ import annotations
 
 import ipaddress
+import json as json_module
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from .acquisition import ResearchAcquisitionError
 
 
 class NotesMakerAPIError(RuntimeError):
@@ -65,6 +65,12 @@ class NotesMakerAPIClient:
             "Authorization": f"Bearer {access_token}",
             "Accept": "application/json",
         }
+        body = None
+        if json is not None:
+            body = json_module.dumps(json, separators=(",", ":")).encode("utf-8")
+            if len(body) > self.config.max_response_bytes:
+                raise ValueError("NOTES-MAKER API request exceeds the configured byte limit")
+            headers["Content-Type"] = "application/json"
         url = self.config.base_url.rstrip("/") + "/api" + path
         timeout = httpx.Timeout(self.config.timeout_seconds)
         limits = httpx.Limits(max_connections=5, max_keepalive_connections=2)
@@ -76,7 +82,7 @@ class NotesMakerAPIClient:
                 trust_env=False,
                 transport=self._transport,
             ) as client:
-                async with client.stream(method, url, headers=headers, json=json) as response:
+                async with client.stream(method, url, headers=headers, content=body) as response:
                     if response.is_redirect:
                         raise NotesMakerAPIError("NOTES-MAKER API redirects are not followed")
                     body = bytearray()
@@ -92,7 +98,7 @@ class NotesMakerAPIClient:
                     if response.status_code == 204:
                         return None
                     try:
-                        return response.json() if not body else __import__("json").loads(body)
+                        return json_module.loads(body)
                     except (ValueError, TypeError) as exc:
                         raise NotesMakerAPIError("NOTES-MAKER API returned invalid JSON") from exc
         except NotesMakerAPIError:
