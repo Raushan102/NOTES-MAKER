@@ -76,7 +76,7 @@ it does not create agents or grant tools dynamically.
 
 1. Add or edit a provider/model entry in the trusted TOML configuration.
 2. Assign the model key to the appropriate logical role (planner, worker, verifier, etc.).
-3. Save the file. `ModelRegistryStore` reloads it on the next routing decision after validating the full configuration.
+3. Save the file. `ModelRegistryStore` reloads it on the next routing decision after validating the full configuration. The service lazily creates, replaces, or disables configured LangChain provider adapters when provider entries change; adding a provider does not require agent-code edits or a service restart.
 4. Every model call resolves the latest validated registry. A model/role change therefore affects subsequent calls immediately, including calls made by an already-running or resumed task. A single multi-agent task can use more than one model if the trusted configuration changes while it is running; each agent response records the selected provider, model ID, and model key. Checkpoints store task state, not provider credentials or a frozen model configuration.
 
 The router filters disabled/unavailable providers and incompatible capabilities. It tries only configured fallback candidates. Invalid credentials are not retried against other models on the same provider account; a separately configured provider may be used. If all candidates fail, the routing exception retains the redacted attempt history.
