@@ -58,12 +58,6 @@ class AgentEcosystemClient:
             or expected_content_version < 0
         ):
             raise ValueError("expected_content_version must be a non-negative integer")
-        if (
-            isinstance(expected_content_version, bool)
-            or not isinstance(expected_content_version, int)
-            or expected_content_version < 0
-        ):
-            raise ValueError("expected_content_version must be a non-negative integer")
         if not isinstance(access_token, str) or not access_token.strip():
             raise ValueError("A current user access token is required")
 
