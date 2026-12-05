@@ -62,8 +62,9 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: |
-          for migration in migrations/001_user_notes_rls.sql migrations/002_structured_user_notes.sql migrations/003_note_relationship_integrity.sql migrations/004_note_history_and_constraints.sql; do
+          for migration in migrations/001_user_notes_rls.sql migrations/002_structured_user_notes.sql migrations/003_note_relationship_integrity.sql migrations/004_note_history_and_constraints.sql migrations/005_note_generation_jobs.sql; do
             psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$migration"
           done
-          # Migration 004 is intentionally re-runnable after a partial rollout.
+          # The additive hardening and job migrations are intentionally re-runnable.
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/004_note_history_and_constraints.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/005_note_generation_jobs.sql
