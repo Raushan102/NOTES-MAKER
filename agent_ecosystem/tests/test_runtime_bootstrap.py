@@ -28,4 +28,5 @@ def test_default_runtime_bootstrap_uses_logical_roles_and_trusted_extensions():
     assert runtime.orchestrator.max_workers == 3
     assert runtime.agents.get("worker").handler.__self__.model_role == "general_worker"
     assert runtime.agents.get("master").handler.__self__.model_role == "synthesis"
+    assert runtime.agents.get("verifier").handler.__self__.model_role == "verifier"
     assert runtime.agents.get("research_specialist") is extra
