@@ -164,27 +164,41 @@ def add_missing_columns(target: Engine) -> None:
 
 
 
-def get_user_db(user: dict[str, Any] = Depends(get_current_user)) -> Generator[Session, None, None]:
-    """Request DB session scoped to the authenticated Supabase user.
+def _apply_user_rls_context(session: Session, _transaction: Any, connection: Any) -> None:
+    """Apply the authenticated role and JWT claims at the start of EVERY transaction.
 
-    On PostgreSQL, switch to Supabase's authenticated role and set the JWT
-    subject claim for this transaction so RLS policies can evaluate auth.uid().
+    SET LOCAL and transaction-local JWT claims are cleared by COMMIT/ROLLBACK.
+    Request handlers commit during normal operation, so applying this only
+    when the session is first created silently loses RLS protection afterward.
+    SQLAlchemy's after_begin event runs for each new transaction and restores
+    the context before the transaction's first application query.
+    """
+    user_id = session.info.get("auth_user_id")
+    if not user_id or connection.dialect.name != "postgresql":
+        return
+    connection.exec_driver_sql("SET LOCAL ROLE authenticated")
+    connection.execute(
+        text("SELECT set_config('request.jwt.claim.sub', :user_id, true)"),
+        {"user_id": user_id},
+    )
+    connection.execute(
+        text("SELECT set_config('request.jwt.claims', :claims, true)"),
+        {"claims": json.dumps({"sub": user_id, "role": "authenticated"})},
+    )
+
+
+event.listen(Session, "after_begin", _apply_user_rls_context)
+
+
+def get_user_db(user: dict[str, Any] = Depends(get_current_user)) -> Generator[Session, None, None]:
+    """Yield a session whose every PostgreSQL transaction is RLS-scoped.
+
     SQLite remains available for isolated local tests; application queries
     still filter every user-owned row by owner_id.
     """
     db = SessionLocal()
+    db.info["auth_user_id"] = user["id"]
     try:
-        if db.bind is not None and db.bind.dialect.name == "postgresql":
-            connection = db.connection()
-            connection.exec_driver_sql("SET LOCAL ROLE authenticated")
-            connection.execute(
-                text("SELECT set_config('request.jwt.claim.sub', :user_id, true)"),
-                {"user_id": user["id"]},
-            )
-            connection.execute(
-                text("SELECT set_config('request.jwt.claims', :claims, true)"),
-                {"claims": json.dumps({"sub": user["id"], "role": "authenticated"})},
-            )
         yield db
     finally:
         db.close()
