@@ -10,6 +10,7 @@ on:
     branches:
       - main
       - feature/structured-user-notes
+      - fix/structured-notes-hardening
 
 permissions:
   contents: read
