@@ -90,7 +90,7 @@ class ServiceSettings:
             max_subtasks=int(os.getenv("AGENT_ECOSYSTEM_MAX_SUBTASKS", "7")),
             max_verification_rounds=int(os.getenv("AGENT_ECOSYSTEM_MAX_VERIFICATION_ROUNDS", "1")),
             max_concurrent_requests=int(os.getenv("AGENT_ECOSYSTEM_MAX_CONCURRENT_REQUESTS", "2")),
-            task_timeout_seconds=float(os.getenv("AGENT_ECOSYSTEM_TASK_TIMEOUT_SECONDS", "240")),
+            task_timeout_seconds=float(os.getenv("AGENT_ECOSYSTEM_TASK_TIMEOUT_SECONDS", "300")),
             browser_worker_url=os.getenv("BROWSER_WORKER_URL", ""),
             browser_worker_token=os.getenv("BROWSER_WORKER_TOKEN", ""),
             research_gateway_url=os.getenv("RESEARCH_GATEWAY_URL", ""),
