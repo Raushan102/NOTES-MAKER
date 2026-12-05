@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.schemas.notes import Notes
+from app.schemas.notes import Notes, NotesSection
 from app.schemas.quiz import QuestionSet
+
+
+class NoteGenerationNotes(Notes):
+    """Stricter shape for generated notes than the legacy demo-note schema."""
+
+    sections: list[NotesSection] = Field(min_length=3, max_length=7)
+    key_points: list[str] = Field(min_length=3, max_length=7)
 
 
 class NoteGenerationReview(BaseModel):
@@ -23,7 +30,7 @@ class NoteGeneratedContent(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    notes: Notes
+    notes: NoteGenerationNotes
     questions: QuestionSet
     quality_check: NoteGenerationReview
 
