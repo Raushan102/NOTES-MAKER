@@ -104,6 +104,24 @@ Agent roles and their handlers are registered by trusted platform bootstrap. The
 
 Runtime workers receive only explicitly granted registered tools. This foundation exposes no arbitrary filesystem or shell tool and no tool for writing NOTES-MAKER or ecosystem source code. The platform's own source changes remain in the normal developer-controlled Git workflow.
 
+## Agent-to-tool execution
+
+Workers can use trusted tools through a bounded JSON request/result loop. The
+platform advertises only tools registered by trusted bootstrap code. Every
+invocation must be present in both the worker role's allow-list and the task's
+allow-list; the model cannot add grants. Tool-call count and result size are
+bounded. Tool handlers remain ordinary trusted application functions, not
+model-generated code.
+
+The optional `research.browser_render` tool is registered only when the private
+browser worker URL and its separate 32+ character token are configured. The
+NOTES-MAKER bridge supplies the task-level grant from that trusted service
+configuration. The browser worker calls only the private research gateway;
+the gateway enforces the approved-domain, robots, terms, DNS-pinning, and
+network policy. The tool returns extracted text with its canonical source URL
+and a stable citation identifier. This first integration does not yet replace
+the separate research evidence registry or provide automatic source search.
+
 ## NOTES-MAKER integration
 
 The application adapter must call NOTES-MAKER's authenticated API/domain layer and return structured artifacts. It must not connect directly to the application database or bypass ownership, validation, or RLS rules. See `agent_ecosystem/integrations/notes_maker_contract.md`.
