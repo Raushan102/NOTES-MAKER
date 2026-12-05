@@ -31,6 +31,9 @@ from .integrations.notes_maker_bridge import (
 from .models import ModelRegistryStore, ModelRouter
 from .provider_factory import build_langchain_providers
 from .runtime import build_default_agent_runtime
+from .browser_worker_client import BrowserWorkerClient
+from .policy import ToolDefinition
+from .tools import ToolExecutor
 
 
 @dataclass(frozen=True)
@@ -44,6 +47,8 @@ class ServiceSettings:
     max_verification_rounds: int = 1
     max_concurrent_requests: int = 2
     task_timeout_seconds: float = 240.0
+    browser_worker_url: str = ""
+    browser_worker_token: str = ""
 
     def __post_init__(self) -> None:
         if len(self.service_token) < 32:
@@ -56,6 +61,10 @@ class ServiceSettings:
             raise ValueError("Verification and concurrency limits are invalid")
         if self.task_timeout_seconds <= 0:
             raise ValueError("Task timeout must be positive")
+        if bool(self.browser_worker_url) != bool(self.browser_worker_token):
+            raise ValueError("Browser worker URL and token must be configured together")
+        if self.browser_worker_token and len(self.browser_worker_token) < 32:
+            raise ValueError("Browser worker token must contain at least 32 characters")
 
     @classmethod
     def from_env(cls) -> "ServiceSettings":
@@ -73,6 +82,8 @@ class ServiceSettings:
             max_verification_rounds=int(os.getenv("AGENT_ECOSYSTEM_MAX_VERIFICATION_ROUNDS", "1")),
             max_concurrent_requests=int(os.getenv("AGENT_ECOSYSTEM_MAX_CONCURRENT_REQUESTS", "2")),
             task_timeout_seconds=float(os.getenv("AGENT_ECOSYSTEM_TASK_TIMEOUT_SECONDS", "240")),
+            browser_worker_url=os.getenv("BROWSER_WORKER_URL", ""),
+            browser_worker_token=os.getenv("BROWSER_WORKER_TOKEN", ""),
         )
 
 
@@ -84,18 +95,56 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
     model_router = ModelRouter(registry_store, providers)
     settings.checkpoint_db_path.parent.mkdir(parents=True, exist_ok=True)
     checkpoint_store = SQLiteCheckpointStore(settings.checkpoint_db_path)
+    tool_executor = ToolExecutor()
+    worker_allowed_tools: frozenset[str] = frozenset()
+    if settings.browser_worker_url and settings.browser_worker_token:
+        browser_client = BrowserWorkerClient(
+            settings.browser_worker_url,
+            worker_token=settings.browser_worker_token,
+            timeout_seconds=min(settings.task_timeout_seconds, 240.0),
+        )
+
+        async def render_public_page(arguments: dict[str, Any]) -> dict[str, Any]:
+            url = arguments.get("url")
+            if not isinstance(url, str):
+                raise ValueError("research.browser_render requires a URL string")
+            result = await browser_client.render(url)
+            return {
+                "text": result.text,
+                "content_type": result.content_type,
+                "metadata": result.metadata,
+            }
+
+        tool_executor.register(
+            ToolDefinition(
+                name="research.browser_render",
+                description=(
+                    "Render and extract readable text from an approved public web page. "
+                    "The separate worker and research gateway enforce destination, robots, "
+                    "terms, network, request, and byte policies. Arguments: {url: string}."
+                ),
+                risk="medium",
+            ),
+            render_public_page,
+        )
+        worker_allowed_tools = frozenset({"research.browser_render"})
+
     runtime = build_default_agent_runtime(
         model_router=model_router,
         max_workers=settings.max_workers,
         max_subtasks=settings.max_subtasks,
         checkpoint_store=checkpoint_store,
         max_verification_rounds=settings.max_verification_rounds,
+        tool_executor=tool_executor if worker_allowed_tools else None,
+        worker_allowed_tools=worker_allowed_tools,
     )
     api = NotesMakerAPIClient(NotesMakerAPIConfig(
         base_url=settings.notes_maker_api_base_url,
         timeout_seconds=min(settings.task_timeout_seconds, 240.0),
     ))
-    return NotesMakerGenerationBridge(api=api, task_runner=runtime.run)
+    return NotesMakerGenerationBridge(
+        api=api, task_runner=runtime.run, allowed_tools=worker_allowed_tools
+    )
 
 
 class GenerateTopicRequest(BaseModel):
