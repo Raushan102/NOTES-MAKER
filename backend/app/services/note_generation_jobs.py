@@ -25,7 +25,7 @@ from app.services.note_generation import generate_topic_content
 
 
 @contextmanager
-def _owner_session(owner_id: str) -> Iterator[Session]:
+def owner_session(owner_id: str) -> Iterator[Session]:
     """Open a short DB session under the authenticated user's RLS identity."""
     db = SessionLocal()
     try:
@@ -71,7 +71,7 @@ def _set_progress(
     stage: str,
     progress: int,
 ) -> None:
-    with _owner_session(owner_id) as db:
+    with owner_session(owner_id) as db:
         job = db.scalar(
             select(NoteGenerationJob).where(
                 NoteGenerationJob.id == job_id,
