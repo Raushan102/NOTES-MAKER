@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Literal
 
 from pydantic import Field, SecretStr, model_validator
@@ -62,12 +63,30 @@ class Settings(BaseSettings):
     auto_load_seed: bool = False
     enable_legacy_demo_api: bool = False
 
+    # Optional private agent-ecosystem proxy. Disabled by default.
+    agent_ecosystem_enabled: bool = False
+    agent_ecosystem_url: str = ""
+    agent_ecosystem_service_token: SecretStr = SecretStr("")
+    agent_ecosystem_timeout_seconds: float = Field(default=300.0, gt=0, le=900)
+
     @model_validator(mode="after")
     def _thresholds_in_order(self) -> "Settings":
         if self.weak_threshold >= self.mastered_threshold:
             raise ValueError("WEAK_THRESHOLD must be lower than MASTERED_THRESHOLD")
         if self.supabase_url and not self.supabase_url.startswith("https://"):
             raise ValueError("SUPABASE_URL must use HTTPS")
+        if self.agent_ecosystem_enabled:
+            parsed = urlsplit(self.agent_ecosystem_url)
+            if parsed.scheme not in {"https", "http"} or not parsed.hostname:
+                raise ValueError("AGENT_ECOSYSTEM_URL must be an absolute HTTP(S) URL")
+            if parsed.username or parsed.password or parsed.query or parsed.fragment:
+                raise ValueError("AGENT_ECOSYSTEM_URL cannot contain credentials, query, or fragment")
+            if parsed.scheme != "https" and parsed.hostname not in {
+                "localhost", "127.0.0.1", "::1"
+            }:
+                raise ValueError("Remote AGENT_ECOSYSTEM_URL must use HTTPS")
+            if len(self.agent_ecosystem_service_token.get_secret_value()) < 32:
+                raise ValueError("AGENT_ECOSYSTEM_SERVICE_TOKEN must contain at least 32 characters")
         return self
 
     @property
