@@ -199,3 +199,36 @@ jobs:
           END
           $$;
           SQL
+      - name: Verify application RLS context after commits
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres?sslmode=disable
+        run: |
+          python - <<'PY'
+          from sqlalchemy import func, select, text
+          import app.models
+          import app.note_models
+          from app.db import get_user_db
+          from app.models import UserNote
+
+          owners = (
+              "11111111-1111-4111-8111-111111111111",
+              "22222222-2222-4222-8222-222222222222",
+          )
+          for owner in owners:
+              dependency = get_user_db({"id": owner})
+              db = next(dependency)
+              try:
+                  for transaction_number in range(2):
+                      role, subject = db.execute(
+                          text("SELECT current_user, auth.uid()")
+                      ).one()
+                      assert role == "authenticated", role
+                      assert str(subject) == owner, (subject, owner)
+                      visible = db.scalar(
+                          select(func.count(UserNote.id)).where(UserNote.owner_id == owner)
+                      )
+                      assert visible == (1 if owner == owners[0] else 0), visible
+                      db.commit()
+              finally:
+                  dependency.close()
+          PY
