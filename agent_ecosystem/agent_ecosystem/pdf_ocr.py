@@ -59,7 +59,7 @@ class TesseractPDFOCRExtractor:
             document = fitz.open(stream=body, filetype="pdf")
             if len(document) > self.max_pages:
                 raise ResearchAcquisitionError(
-                    f"PDF has {len(document)} pages; OCR limit is {self.max_pages}"
+                    f"PDF exceeds the configured page limit ({len(document)} > {self.max_pages})"
                 )
             page_texts: list[str] = []
             ocr_pages = 0
