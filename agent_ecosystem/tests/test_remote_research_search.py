@@ -22,6 +22,7 @@ class Catalog:
         ), self.policy)
         self.source = item
         self.registry.associate_task("task-a", item.citation_id)
+        self.registry.associate_task("root-a", item.citation_id)
 
     async def search(self, query, *, provider_names=None, max_results=10, task_id=None, parent_task_id=None):
         self.calls.append((query, provider_names, max_results, task_id, parent_task_id))
@@ -126,6 +127,11 @@ async def test_evidence_gateway_only_returns_sources_linked_to_the_requested_tas
             headers=headers,
             json={"task_id": "task-b", "citation_ids": [catalog.source.citation_id]},
         )
+        parent_access = await client.post(
+            "/internal/research-evidence",
+            headers=headers,
+            json={"task_id": "root-a", "citation_ids": [catalog.source.citation_id]},
+        )
         invalid = await client.post(
             "/internal/research-evidence",
             headers=headers,
@@ -134,6 +140,7 @@ async def test_evidence_gateway_only_returns_sources_linked_to_the_requested_tas
     assert allowed.status_code == 200
     assert allowed.json()["results"][0]["content"] == "Stored abstract"
     assert denied.status_code == 404
+    assert parent_access.status_code == 200
     assert invalid.status_code == 422
 
 
