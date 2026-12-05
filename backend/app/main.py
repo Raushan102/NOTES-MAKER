@@ -17,7 +17,10 @@ from fastapi.responses import JSONResponse
 from app import __version__
 from app.config import get_settings
 from app.db import init_db
-from app.services.note_generation_jobs import (\n    recover_interrupted_note_generation_jobs,\n    resume_queued_note_generation_jobs,\n)
+from app.services.note_generation_jobs import (
+    recover_interrupted_note_generation_jobs,
+    resume_queued_note_generation_jobs,
+)
 from app.errors import AppError
 from app.routes import auth, chat, health, jobs, notes, syllabus, tests, topics, user_notes, note_hierarchy, note_generation
 
