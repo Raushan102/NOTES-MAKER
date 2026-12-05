@@ -43,6 +43,7 @@ class CheckpointStore(Protocol):
     def list_incomplete(self, limit: int = 100) -> list[TaskCheckpoint]: ...
     def list_children(self, parent_task_id: str, limit: int = 1000) -> list[TaskCheckpoint]: ...
     def acquire_resume_lease(self, parent_task_id: str, lease_seconds: int = 300) -> str | None: ...
+    def renew_resume_lease(self, parent_task_id: str, token: str, lease_seconds: int = 300) -> bool: ...
     def release_resume_lease(self, parent_task_id: str, token: str) -> bool: ...
 
 
@@ -263,6 +264,22 @@ class SQLiteCheckpointStore:
                 (parent_task_id, token, now + lease_seconds),
             )
         return token
+
+    def renew_resume_lease(self, parent_task_id: str, token: str, lease_seconds: int = 300) -> bool:
+        """Extend an unexpired lease only when the caller still owns its token."""
+        if not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be between 1 and 3600")
+        now = time.time()
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE ecosystem_resume_leases
+                SET expires_at = ?
+                WHERE parent_task_id = ? AND lease_token = ? AND expires_at > ?
+                """,
+                (now + lease_seconds, parent_task_id, token, now),
+            )
+            return cursor.rowcount == 1
 
     def release_resume_lease(self, parent_task_id: str, token: str) -> bool:
         """Release only the lease owned by this caller."""
