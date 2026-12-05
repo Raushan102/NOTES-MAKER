@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from app.auth import get_current_user
@@ -35,7 +37,7 @@ def install_generation_fake(monkeypatch):
     from app.llm import factory
 
     fake = FakeLLM()
-    fake.answer("Notes", {
+    fake.answer("NoteGenerationNotes", {
         "title": "ERP Basics",
         "sections": [
             {
@@ -64,6 +66,18 @@ def install_generation_fake(monkeypatch):
     })
     monkeypatch.setattr(factory, "get_llm", lambda role, model=None: fake)
     return fake
+
+
+def wait_for_note_job(client, note_id, job_id, timeout=8):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        response = client.get(f"/api/notes/{note_id}/generation-jobs/{job_id}")
+        assert response.status_code == 200, response.text
+        job = response.json()
+        if job["status"] in ("completed", "failed"):
+            return job
+        time.sleep(0.05)
+    return client.get(f"/api/notes/{note_id}/generation-jobs/{job_id}").json()
 
 
 def create_note_with_syllabus(client, monkeypatch, owner_id=USER_A):
@@ -107,10 +121,9 @@ def test_private_note_topic_generation_saves_one_version_and_events(client, monk
     assert queued.status_code == 202, queued.text
     job_id = queued.json()["id"]
 
-    job = client.get(f"/api/notes/{note_id}/generation-jobs/{job_id}")
-    assert job.status_code == 200
-    assert job.json()["status"] == "completed"
-    assert job.json()["progress"] == 100
+    job = wait_for_note_job(client, note_id, job_id)
+    assert job["status"] == "completed"
+    assert job["progress"] == 100
 
     structure = client.get(f"/api/notes/{note_id}/structure")
     topic = structure.json()["units"][0]["topics"][0]
@@ -153,6 +166,8 @@ def test_generation_does_not_replace_existing_content_without_force(client, monk
         json={},
     )
     assert first.status_code == 202
+    first_job = wait_for_note_job(client, note_id, first.json()["id"])
+    assert first_job["status"] == "completed"
     second = client.post(
         f"/api/notes/{note_id}/topics/{topic_id}/generate",
         json={},
