@@ -601,12 +601,13 @@ migration files in order in **Supabase Dashboard → SQL Editor**:
 7. `backend/migrations/007_note_topic_performance_and_remedial.sql`
 8. `backend/migrations/008_note_scoped_dost_chat.sql`
 9. `backend/migrations/009_private_note_quiz_answer_keys.sql`
+10. `backend/migrations/010_note_practice_tests.sql`
 
 These migrations create and secure the private-note tables, associate each
 content revision with the syllabus version under which it was created, harden
 hierarchy constraints, owner-scoped generation jobs and progress events, server-graded quiz attempts, revision-specific performance, remedial content, and private note chat.
 PostgreSQL startup does not create those tables automatically; it checks that
-migration level 9 has been recorded and fails closed if the required schema is missing. For
+migration level 10 has been recorded and fails closed if the required schema is missing. For
 PostgreSQL requests, the backend switches to the `authenticated` role and sets
 the verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
 
@@ -646,7 +647,7 @@ Start the API:
 uvicorn app.main:app --reload
 ```
 
-For Supabase PostgreSQL, run migrations 001 through 009 in order in the SQL
+For Supabase PostgreSQL, run migrations 001 through 010 in order in the SQL
 Editor before starting this backend version. PostgreSQL startup creates only
 legacy demo tables; private-note tables are migration-managed and startup
 refuses to run if the migration marker is missing. Keep the API running while
@@ -803,6 +804,15 @@ Example:
 Remedial notes are stored separately from the approved topic notes and quiz. Regenerating them creates another remedial revision; it never overwrites the original study material. The follow-up questions are returned without their answer keys.
 
 
+
+### Multi-topic practice tests
+
+- `POST /api/notes/{note_id}/practice-tests` creates one test across 1–20 selected topic IDs from the note's current syllabus. It captures the topic content revision and safe question text at test creation.
+- `GET /api/notes/{note_id}/practice-tests/{test_id}` retrieves the test. Before submission, it contains only question stems and option text; answer keys remain in the private schema.
+- `POST /api/notes/{note_id}/practice-tests/{test_id}/submit` accepts an `answers` object keyed by zero-based question index. The server grades the entire test, returns explanations after submission, records per-topic attempts, and refreshes each topic's revision-specific learning performance.
+- Test submissions are idempotent. Repeating a submission returns the already-saved result rather than grading twice. A test remains tied to the exact topic content versions used when it was created, even if the syllabus changes later.
+- Test sessions, answers and results are owner-scoped. The session's pre-submission question snapshot contains no answer key.
+
 ### Private Dost chat
 
 - `POST /api/notes/{note_id}/chat` streams a Dost reply using server-supplied note context. Send `{"message":"Explain this simply","topic_id":123}` to discuss a specific topic, or omit `topic_id` for a general conversation about that note.
@@ -825,7 +835,7 @@ Reading progress and reading events are stored separately from generated topic c
 
 ### Database migration
 
-For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001 through 009 in order in the
+For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001 through 010 in order in the
 Supabase SQL Editor. Migration 003 adds composite foreign keys that ensure
 units, topic placements, content revisions and reading progress cannot connect
 records belonging to different notes or syllabus versions. Migration 004 links
@@ -834,7 +844,7 @@ position constraints for root and nested topics. Migration 005 adds durable
 owner-scoped generation jobs and replayable progress events with RLS. Migration 006
 adds owner-scoped quiz attempts and server-graded results with RLS. Migration 007
 adds per-revision performance aggregates and separately versioned remedial content.
-The backend checks migration level 9 before serving requests. Do not run these migrations against a live
+The backend checks migration level 10 before serving requests. Do not run these migrations against a live
 database until the schema has been reviewed and backed up.
 
 The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend is not connected to the private-note generation API yet.
