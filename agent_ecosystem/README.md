@@ -213,6 +213,38 @@ Install `python -m pip install -e ".[research-browser]"` and then `python -m pla
 **Deployment requirement:** run Chromium in a dedicated sandbox/container with OS-level outbound network denied. The renderer's request interception is an application-layer control, not a substitute for a network egress firewall. Do not run untrusted pages in the main NOTES-MAKER API process. The renderer returns extracted visible text and page metadata. It supports one narrowly scoped public search interaction: fill a non-password text/search input and submit a same-origin GET form. It rejects POST forms, password fields, cross-origin form actions, arbitrary clicks, downloads, and persisted authenticated sessions. Search input is bounded and every resulting navigation/subresource still passes through the gateway.
 
 
+### Separate browser worker and authenticated network gateway
+
+The renderer can now use a remote gateway instead of constructing its own
+in-process acquisition gateway. `RemoteBrowserNetworkGateway` is the
+browser-worker client, and `create_browser_gateway_app` exposes the
+private gateway endpoint around a trusted, already configured
+`BrowserNetworkGateway`. The endpoint requires a separate 32+ character
+worker/gateway secret, accepts only bounded GET/HEAD requests, rejects unknown
+request fields, and returns bounded response bodies. It never forwards cookies,
+authorization headers, or arbitrary response headers to Chromium.
+
+The intended network topology is:
+
+- NOTES-MAKER backend can reach the private agent service.
+- The browser worker can reach only the private gateway API; it has no direct
+  internet route and receives no NOTES-MAKER user JWT or model-provider secrets.
+- The gateway service owns the research policy, robots/terms checks, domain
+  allowlist, DNS-pinned fetcher, redirect authorization, and byte/request budgets.
+- The gateway alone has tightly restricted outbound access for approved research
+  destinations. The browser worker's container/network namespace must enforce
+  this restriction; Playwright interception is defense in depth, not a firewall.
+
+Compose the gateway app with a trusted `BrowserNetworkGateway` during deployment,
+then construct `PlaywrightBrowserRenderer(gateway=RemoteBrowserNetworkGateway(...))`
+inside the isolated worker. Do not expose the gateway endpoint publicly. Use
+TLS for non-loopback gateway URLs, rotate the worker/gateway secret through the
+deployment secret manager, and apply request-body, response-size, concurrency,
+CPU, memory, and wall-clock limits at the container/proxy layer. The reusable
+gateway API/client contract is covered by deterministic authentication, schema,
+transport, and response-bound tests. A separate Chromium worker image and its
+deployment-specific network policy are the next deployment artifact; do not
+infer that the in-process renderer alone provides container isolation.
 ### Bootstrap the master/worker runtime
 
 The `build_default_agent_runtime` helper creates trusted general-purpose worker and master-synthesis roles, a dynamic planner, and a bounded orchestrator. It accepts the configured `ModelRouter`, worker/subtask limits, optional checkpoint storage, trusted specialist roles, and logical planner/worker/master model-role names. The master synthesis step runs after worker completion and must return a JSON object matching the task's output contract.
