@@ -354,3 +354,35 @@ async def run_note_generation_job(job_id: int, owner_id: str) -> None:
             # The job row remains inspectable if a transient DB failure prevents
             # recording the terminal error. Never mask the original exception.
             pass
+
+
+def recover_interrupted_note_generation_jobs() -> int:
+    """Mark in-flight jobs from a previous server process as failed and retryable."""
+    recovered = 0
+    with SessionLocal() as db:
+        jobs = db.scalars(
+            select(NoteGenerationJob).where(
+                NoteGenerationJob.status.in_(("queued", "generating"))
+            )
+        ).all()
+        for job in jobs:
+            job.status = "failed"
+            job.stage = "failed"
+            job.error = "Generation was interrupted when the server restarted. You can retry it."
+            job.updated_at = utcnow()
+            job.completed_at = utcnow()
+            topic = db.scalar(
+                select(NoteTopic).where(
+                    NoteTopic.id == job.topic_id,
+                    NoteTopic.note_id == job.note_id,
+                )
+            )
+            if topic is not None and topic.generation_status in ("queued", "generating"):
+                topic.generation_status = "needs_update" if topic.content_version else "pending"
+                topic.generation_error = job.error
+                topic.updated_at = utcnow()
+            _event(db, job, "failed", "failed", job.progress, job.error)
+            recovered += 1
+        if recovered:
+            db.commit()
+    return recovered
