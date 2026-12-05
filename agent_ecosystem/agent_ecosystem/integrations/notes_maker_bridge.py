@@ -7,6 +7,7 @@ version-checked API. It never writes to application tables directly.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+import inspect
 from typing import Any
 
 from ..recovery import FailureReport
@@ -39,6 +40,7 @@ class NotesMakerGenerationBridge:
         access_token: str,
         additional_instructions: str = "",
         expected_content_version: int | None = None,
+        on_progress: Callable[[str, int], Any] | None = None,
     ) -> dict[str, Any]:
         """Generate one topic, then save it using the version read before planning.
 
@@ -47,6 +49,14 @@ class NotesMakerGenerationBridge:
         """
         if not isinstance(additional_instructions, str):
             raise TypeError("additional_instructions must be a string")
+        async def report(stage: str, percent: int) -> None:
+            if on_progress is None:
+                return
+            result = on_progress(stage, percent)
+            if inspect.isawaitable(result):
+                await result
+
+        await report("Loading note and syllabus context", 8)
         note, structure, topic = await self._load_context(
             note_id=note_id,
             topic_id=topic_id,
@@ -117,7 +127,15 @@ class NotesMakerGenerationBridge:
             retry_safe=False,
         )
         try:
-            generated = await self.task_runner(task)
+            await report("Preparing the adaptive agent plan", 18)
+            try:
+                supports_progress = "on_progress" in inspect.signature(self.task_runner).parameters
+            except (TypeError, ValueError):
+                supports_progress = False
+            if on_progress is not None and supports_progress:
+                generated = await self.task_runner(task, on_progress=on_progress)
+            else:
+                generated = await self.task_runner(task)
         except Exception as exc:
             raise NotesMakerGenerationError("Agent ecosystem failed to generate topic content") from exc
 
@@ -125,6 +143,7 @@ class NotesMakerGenerationBridge:
             raise NotesMakerGenerationError(generated.summary)
         if not isinstance(generated, dict):
             raise NotesMakerGenerationError("Agent ecosystem returned a non-object result")
+        await report("Validating generated topic content", 94)
         content = generated.get("content")
         if not isinstance(content, dict):
             raise NotesMakerGenerationError("Agent ecosystem result must contain a content object")
@@ -132,6 +151,7 @@ class NotesMakerGenerationBridge:
         # The API performs Pydantic/domain validation, ownership checks and an
         # optimistic version compare-and-swap. A 409 is surfaced, never retried
         # with a refreshed version because that could overwrite a user's edits.
+        await report("Saving the verified topic revision", 97)
         saved = await self.api.save_topic_content(
             note_id,
             topic_id,
