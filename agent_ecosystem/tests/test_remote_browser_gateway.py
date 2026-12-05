@@ -46,6 +46,17 @@ def test_gateway_api_requires_private_service_token_and_filters_headers():
     assert result["headers"] == {"content-type": "text/html"}
 
 
+def test_gateway_api_rejects_oversized_request_body():
+    app = create_browser_gateway_app(FakeGateway(), service_token="x" * 40)
+    client = TestClient(app)
+    response = client.post(
+        "/internal/browser-fetch",
+        content=b"x" * (8 * 1024 + 1),
+        headers={"X-Browser-Gateway-Token": "x" * 40},
+    )
+    assert response.status_code == 413
+
+
 def test_gateway_api_rejects_extra_request_fields():
     app = create_browser_gateway_app(FakeGateway(), service_token="x" * 40)
     client = TestClient(app)
