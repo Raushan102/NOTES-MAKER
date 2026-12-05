@@ -23,8 +23,8 @@ class Catalog:
         self.source = item
         self.registry.associate_task("task-a", item.citation_id)
 
-    async def search(self, query, *, provider_names=None, max_results=10, task_id=None):
-        self.calls.append((query, provider_names, max_results, task_id))
+    async def search(self, query, *, provider_names=None, max_results=10, task_id=None, parent_task_id=None):
+        self.calls.append((query, provider_names, max_results, task_id, parent_task_id))
         return type("Response", (), {
             "results": (type("Entry", (), {
                 "citation_id": self.source.citation_id,
@@ -63,7 +63,7 @@ async def test_private_search_gateway_auth_and_response_contract():
     data = ok.json()
     assert data["results"][0]["citation_id"] == catalog.source.citation_id
     assert data["provider_errors"] == {"reference": "TimeoutError"}
-    assert catalog.calls == [("agents", ("academic",), 3, "task-a")]
+    assert catalog.calls == [("agents", ("academic",), 3, "task-a", None)]
 
 
 def test_search_client_rejects_unsafe_gateway_and_weak_secret():
@@ -150,4 +150,4 @@ async def test_search_gateway_persists_result_under_trusted_task_id():
             json={"query": "agents", "task_id": "task-a"},
         )
     assert response.status_code == 200
-    assert catalog.calls[-1] == ("agents", None, 8, "task-a")
+    assert catalog.calls[-1] == ("agents", None, 8, "task-a", None)
