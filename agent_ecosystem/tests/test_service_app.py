@@ -47,7 +47,7 @@ async def test_private_service_requires_service_and_user_tokens():
             missing_user = await client.post(
                 "/v1/notes/1/topics/2/generate",
                 headers={"X-Agent-Service-Token": "s" * 40},
-                json={},
+                json={"expected_content_version": 0},
             )
             assert missing_user.status_code == 401
 
@@ -69,6 +69,7 @@ async def test_private_service_requires_service_and_user_tokens():
         "topic_id": 9,
         "access_token": "user-jwt",
         "additional_instructions": "Use simple examples",
+        "expected_content_version": 2,
     }]
 
 
