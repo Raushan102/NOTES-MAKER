@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -33,6 +34,8 @@ class MasterOrchestrator:
         max_retries: int = 1,
         retry_backoff_seconds: float = 0.0,
         checkpoint_store: CheckpointStore | None = None,
+        resume_lease_seconds: int = 300,
+        resume_heartbeat_seconds: float | None = None,
     ) -> None:
         if max_workers < 1:
             raise ValueError("max_workers must be at least 1")
@@ -40,11 +43,18 @@ class MasterOrchestrator:
             raise ValueError("max_retries cannot be negative")
         if retry_backoff_seconds < 0:
             raise ValueError("retry_backoff_seconds cannot be negative")
+        if not 1 <= resume_lease_seconds <= 3600:
+            raise ValueError("resume_lease_seconds must be between 1 and 3600")
+        heartbeat = resume_heartbeat_seconds if resume_heartbeat_seconds is not None else resume_lease_seconds / 3
+        if heartbeat <= 0 or heartbeat >= resume_lease_seconds:
+            raise ValueError("resume_heartbeat_seconds must be positive and shorter than the lease")
         self.agents = agents
         self.max_workers = max_workers
         self.max_retries = max_retries
         self.retry_backoff_seconds = retry_backoff_seconds
         self.checkpoint_store = checkpoint_store
+        self.resume_lease_seconds = resume_lease_seconds
+        self.resume_heartbeat_seconds = heartbeat
         self._semaphore = asyncio.Semaphore(max_workers)
 
     async def resume_task(self, parent_task_id: str) -> list[Any] | FailureReport:
@@ -53,19 +63,58 @@ class MasterOrchestrator:
         if (
             store is None
             or not hasattr(store, "acquire_resume_lease")
+            or not hasattr(store, "renew_resume_lease")
             or not hasattr(store, "release_resume_lease")
         ):
-            raise RuntimeError("Parent resume requires checkpoint storage with lease support")
-        lease_token = store.acquire_resume_lease(parent_task_id)
+            raise RuntimeError("Parent resume requires checkpoint storage with acquire/renew/release lease support")
+        lease_token = store.acquire_resume_lease(parent_task_id, self.resume_lease_seconds)
         if lease_token is None:
             return FailureReport(
                 task_id=parent_task_id,
                 summary="Parent task is already being resumed by another runtime",
                 next_steps=["Wait for the active resume lease to finish or expire before trying again."],
             )
+
+        async def maintain_lease() -> bool:
+            while True:
+                await asyncio.sleep(self.resume_heartbeat_seconds)
+                if not store.renew_resume_lease(
+                    parent_task_id, lease_token, self.resume_lease_seconds
+                ):
+                    return False
+
+        operation = asyncio.create_task(self._resume_task_unleased(parent_task_id))
+        heartbeat = asyncio.create_task(maintain_lease())
         try:
-            return await self._resume_task_unleased(parent_task_id)
+            done, _pending = await asyncio.wait(
+                {operation, heartbeat}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if operation in done:
+                heartbeat.cancel()
+                with suppress(asyncio.CancelledError):
+                    await heartbeat
+                return await operation
+
+            # Ownership was lost. Stop dispatch orchestration rather than
+            # continuing under a lease another runtime may now hold.
+            operation.cancel()
+            with suppress(asyncio.CancelledError):
+                await operation
+            return FailureReport(
+                task_id=parent_task_id,
+                summary="Parent resume lease was lost; orchestration was cancelled",
+                next_steps=[
+                    "Inspect child checkpoints and reconcile any in-flight side effects before resuming.",
+                    "Only retry interrupted children that are explicitly marked retry_safe.",
+                ],
+            )
         finally:
+            heartbeat.cancel()
+            operation.cancel() if not operation.done() else None
+            with suppress(asyncio.CancelledError):
+                await heartbeat
+            with suppress(asyncio.CancelledError):
+                await operation
             store.release_resume_lease(parent_task_id, lease_token)
 
     async def _resume_task_unleased(self, parent_task_id: str) -> list[Any] | FailureReport:
