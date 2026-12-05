@@ -124,7 +124,7 @@ jobs:
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/011_note_remedial_quiz_attempts.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/012_force_private_note_rls.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
-          DO $
+          DO $$
           DECLARE
             missing_tables TEXT;
           BEGIN
@@ -148,7 +148,7 @@ jobs:
               RAISE EXCEPTION 'RLS is not forced on: %', missing_tables;
             END IF;
           END
-          $;
+          $$;
           BEGIN;
           SET LOCAL ROLE authenticated;
           SELECT set_config('request.jwt.claim.sub', '22222222-2222-4222-8222-222222222222', true);
@@ -156,7 +156,7 @@ jobs:
             IF EXISTS (SELECT 1 FROM public.user_notes) THEN
               RAISE EXCEPTION 'RLS exposed another user note in transaction one';
             END IF;
-          END $;
+          END $$;
           COMMIT;
           BEGIN;
           SET LOCAL ROLE authenticated;
@@ -165,9 +165,9 @@ jobs:
             IF (SELECT count(*) FROM public.user_notes) <> 1 THEN
               RAISE EXCEPTION 'RLS did not restore owner visibility in transaction two';
             END IF;
-          END $;
+          END $$;
           COMMIT;
-          DO $
+          DO $$
           DECLARE
             v_topic BIGINT;
           BEGIN
