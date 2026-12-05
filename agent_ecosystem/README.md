@@ -137,12 +137,22 @@ re-authorizes every redirect, enforces response-size and content-type limits, an
 stores extracted evidence with provenance. Deterministic fake adapters exercise
 the pipeline without live network access.
 
-There is deliberately no production HTTP/search/browser adapter in this change.
-A future transport must disable automatic redirects, resolve and validate every
-destination IP, pin the connection to a validated public IP, enforce streaming
-size/time limits, and avoid proxy behavior that bypasses these checks. The service
-also verifies the transport's reported resolved and connected IPs as defense in
-depth. Do not expose these adapters as unrestricted agent tools.
+An optional production single-hop HTTP transport is available through
+AiohttpPinnedFetcher. Install it with python -m pip install -e ".[research-http]".
+It uses a custom resolver that rejects the entire DNS answer set if any address
+is non-global, passes only validated IPs to the connector, disables DNS caching
+and ambient proxies, preserves the URL hostname for TLS SNI/certificate checks,
+disables automatic redirects, applies connect/read/total timeouts, and enforces
+the byte limit while streaming. Each fetch creates a fresh connector. Redirects
+are returned to the acquisition service, which rechecks domain policy, robots,
+terms, and rate limits before the next hop. The service also checks that the
+connected peer belongs to the resolver's validated public answer set.
+
+This transport deliberately rejects IP-literal URLs. DNS resolution and TLS
+validation are performed for the original hostname; no proxy is used. Network
+behavior is covered by resolver-focused deterministic tests rather than live
+external requests in CI. Concrete search-provider and browser adapters remain
+pending. Do not expose network adapters as unrestricted agent tools.
 
 ### Optional PDF text extraction
 
