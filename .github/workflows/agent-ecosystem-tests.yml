@@ -37,3 +37,9 @@ jobs:
       - name: Build private service container
         working-directory: .
         run: docker build -f agent_ecosystem/Dockerfile -t agent-ecosystem-ci .
+      - name: Build isolated Chromium worker container
+        working-directory: .
+        run: docker build -f agent_ecosystem/Dockerfile.browser-worker -t browser-worker-ci .
+      - name: Build private research gateway container
+        working-directory: .
+        run: docker build -f agent_ecosystem/Dockerfile.browser-gateway -t browser-gateway-ci .
