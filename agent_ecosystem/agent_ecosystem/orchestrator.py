@@ -112,13 +112,17 @@ class MasterOrchestrator:
                 })
                 self._checkpoint(task)
 
+                replacements = [
+                    name for name in self._replacement_roles(task, current_role)
+                    if name not in tried_roles
+                ]
                 # Retrying a handler may repeat side effects. Require an explicit
-                # idempotency/retry-safety declaration on the task contract.
+                # idempotency declaration and a distinct compatible replacement.
                 if (
                     not task.retry_safe
                     or kind not in self._TRANSIENT_FAILURES
                     or attempt_number >= self.max_retries
-                    or not self._replacement_roles(task, current_role)
+                    or not replacements
                 ):
                     task.status = TaskStatus.FAILED
                     self._checkpoint(task)
@@ -127,10 +131,6 @@ class MasterOrchestrator:
                 if self.retry_backoff_seconds:
                     await asyncio.sleep(self.retry_backoff_seconds * (2 ** attempt_number))
 
-                replacements = [
-                    name for name in self._replacement_roles(task, current_role)
-                    if name not in tried_roles
-                ]
                 # Reassignment is only useful when a distinct compatible role
                 # exists. Do not repeat the same worker merely to consume retries.
                 current_role = replacements[0]
