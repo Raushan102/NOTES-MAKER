@@ -108,6 +108,7 @@ def test_sqlite_registry_scopes_evidence_to_the_originating_task(tmp_path):
     registry = SQLiteResearchSourceRegistry(tmp_path / "evidence.sqlite3")
     item = registry.add(source(), policy())
     registry.associate_task("task-a", item.citation_id)
+    registry.associate_task("task-a", item.citation_id)
 
     assert registry.get_for_task("task-a", item.citation_id) == item
     assert registry.list_for_task("task-a") == (item,)
