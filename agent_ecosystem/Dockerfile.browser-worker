@@ -13,8 +13,11 @@ WORKDIR /app/agent_ecosystem
 COPY agent_ecosystem/pyproject.toml ./pyproject.toml
 COPY agent_ecosystem/agent_ecosystem ./agent_ecosystem
 
-# Install browser system libraries and Chromium at build time, never at runtime.
-RUN python -m pip install --upgrade pip \
+# Install the Playwright Node runtime dependency before invoking its CLI, then install Chromium and its remaining system libraries at build time.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip install --upgrade pip \
     && python -m pip install -e ".[research-browser,service]" \
     && python -m playwright install --with-deps chromium \
     && useradd --create-home --uid 10002 browseruser \
