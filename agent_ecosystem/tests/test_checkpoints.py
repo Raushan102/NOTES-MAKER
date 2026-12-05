@@ -236,3 +236,30 @@ async def test_resume_parent_blocks_unsafe_running_child_without_replaying_it(tm
 
     assert report.summary == f"Child task {child.task_id} cannot be safely restored"
     assert calls == []
+
+
+def test_parent_resume_lease_is_exclusive_and_owner_scoped(tmp_path):
+    store = SQLiteCheckpointStore(tmp_path / "tasks.sqlite3")
+    first = store.acquire_resume_lease("parent-1", lease_seconds=60)
+
+    assert first is not None
+    assert store.acquire_resume_lease("parent-1", lease_seconds=60) is None
+    assert store.release_resume_lease("parent-1", "not-the-owner") is False
+    assert store.acquire_resume_lease("parent-1", lease_seconds=60) is None
+    assert store.release_resume_lease("parent-1", first) is True
+    assert store.acquire_resume_lease("parent-1", lease_seconds=60) is not None
+
+
+@pytest.mark.asyncio
+async def test_resume_parent_returns_report_when_another_runtime_holds_lease(tmp_path):
+    store = SQLiteCheckpointStore(tmp_path / "tasks.sqlite3")
+    parent = Task("parent task", {}, status=TaskStatus.RUNNING)
+    parent.output = {"plan_summary": "one child", "subtask_ids": ["child-1"]}
+    store.save(parent)
+    token = store.acquire_resume_lease(parent.task_id)
+
+    orchestrator = MasterOrchestrator(AgentRegistry(), checkpoint_store=store)
+    report = await orchestrator.resume_task(parent.task_id)
+
+    assert report.summary == "Parent task is already being resumed by another runtime"
+    assert store.release_resume_lease(parent.task_id, token) is True
