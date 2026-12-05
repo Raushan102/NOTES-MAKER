@@ -19,6 +19,7 @@ class OrchestrationState(TypedDict, total=False):
     plan_summary: str
     assignments: list[dict[str, Any]]
     results: list[Any] | None
+    result: list[Any] | None
     failure: dict[str, Any] | None
     verified: bool
 
@@ -100,6 +101,7 @@ def build_langgraph_app(
                 "plan_summary": plan.summary,
                 "assignments": assignments,
                 "results": None,
+                "result": None,
                 "failure": None,
                 "verified": False,
             }
@@ -146,10 +148,20 @@ def build_langgraph_app(
             orchestrator._checkpoint(task)
             return {
                 "task": _task_payload(task),
+                "assignments": state.get("assignments", []),
+                "plan_summary": state.get("plan_summary", task.goal),
                 "results": None,
+                "result": None,
                 "failure": _failure_payload(outcome),
             }
-        return {"task": _task_payload(task), "results": outcome, "failure": None}
+        return {
+            "task": _task_payload(task),
+            "assignments": state.get("assignments", []),
+            "plan_summary": state.get("plan_summary", task.goal),
+            "results": outcome,
+            "result": outcome,
+            "failure": None,
+        }
 
     async def verify_node(state: OrchestrationState) -> OrchestrationState:
         task = _task_from_payload(state["task"])
@@ -223,6 +235,7 @@ def initial_graph_state(task: Task) -> OrchestrationState:
         "plan_summary": "",
         "assignments": [],
         "results": None,
+        "result": None,
         "failure": None,
         "verified": False,
     }
