@@ -149,13 +149,13 @@ class PlaywrightBrowserRenderer:
             raise BrowserAcquisitionError("Search input selector must match exactly one element")
         input_metadata = await input_locator.evaluate(
             "(el) => ({type: (el.getAttribute('type') || 'text').toLowerCase(), "
-            "disabled: el.disabled, readOnly: el.readOnly, form: el.form})"
+            "disabled: el.disabled, readOnly: el.readOnly, hasForm: Boolean(el.form)})"
         )
         if (
             input_metadata["type"] not in {"text", "search"}
             or input_metadata["disabled"]
             or input_metadata["readOnly"]
-            or input_metadata["form"] is None
+            or not input_metadata["hasForm"]
         ):
             raise BrowserAcquisitionError(
                 "Only an enabled text/search input in a public GET form may be used"
