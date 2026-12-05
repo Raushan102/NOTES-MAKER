@@ -112,3 +112,19 @@ def test_reference_image_urls_must_use_https():
                 "license": "CC BY 4.0",
             }],
         )
+
+
+def test_reference_images_reject_private_network_hosts():
+    with pytest.raises(ValidationError):
+        NotesSection(
+            heading="Private image",
+            body="This section must not reference private network image hosts.",
+            visuals=[{
+                "type": "reference_image",
+                "url": "https://127.0.0.1/private.png",
+                "source_url": "https://example.org/source",
+                "source_title": "Private image",
+                "alt_text": "An image hosted on a private address",
+                "license": "CC BY 4.0",
+            }],
+        )

@@ -132,14 +132,14 @@ class NotesMakerGenerationBridge:
                             },
                             {
                                 "type": "static_svg",
-                                "svg_source": "sanitized SVG XML with a viewBox",
+                                "svg_source": "sanitized SVG XML with xmlns='http://www.w3.org/2000/svg' and a four-number viewBox",
                                 "alt_text": "accessible description",
                                 "description": "what the diagram explains",
                             },
                             {
                                 "type": "animated_svg",
-                                "svg_source": "sanitized animated SVG XML with SMIL animation",
-                                "reduced_motion_svg_source": "sanitized static SVG fallback",
+                                "svg_source": "sanitized SVG XML with xmlns='http://www.w3.org/2000/svg', a four-number viewBox, and SMIL animation",
+                                "reduced_motion_svg_source": "sanitized static SVG fallback with the SVG namespace and viewBox",
                                 "alt_text": "accessible description",
                                 "description": "what the animation explains",
                             },
