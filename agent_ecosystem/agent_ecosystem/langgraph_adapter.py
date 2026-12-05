@@ -136,7 +136,14 @@ def build_langgraph_app(
             WorkerAssignment(item["role"], _task_from_payload(item["task"]))
             for item in state.get("assignments", [])
         ]
-        outcome = await orchestrator.execute(assignments)
+        # When durable task checkpoints are configured, dispatch through the
+        # resume path even on the first attempt. If LangGraph re-enters this node
+        # after interruption, completed children are reused and only safely
+        # restorable children are dispatched again.
+        if orchestrator.checkpoint_store is not None:
+            outcome = await orchestrator.resume_task(task.task_id)
+        else:
+            outcome = await orchestrator.execute(assignments)
         if isinstance(outcome, FailureReport):
             task.status = TaskStatus.FAILED
             task.errors.extend({
