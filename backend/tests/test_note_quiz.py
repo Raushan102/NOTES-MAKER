@@ -76,6 +76,83 @@ def _create_quiz_topic(client: TestClient, monkeypatch) -> tuple[int, int]:
     return note_id, topic_id
 
 
+def test_private_topic_guided_lesson_is_subject_neutral_and_hides_quiz_keys(
+    quiz_client, monkeypatch
+):
+    authenticate(USER_A)
+    note_id, topic_id = _create_quiz_topic(quiz_client, monkeypatch)
+    questions = [
+        {
+            "stem": f"Lesson review question {index}",
+            "options": [
+                {
+                    "text": f"Option {option}",
+                    "misunderstanding": None if option == 2 else "A common misconception",
+                }
+                for option in range(4)
+            ],
+            "correct_index": 2,
+            "explanation": "Option 2 is correct.",
+            "difficulty": "easy",
+        }
+        for index in range(3)
+    ]
+    updated = quiz_client.put(
+        f"/api/notes/{note_id}/topics/{topic_id}/content",
+        json={
+            "expected_version": 1,
+            "change_source": "user",
+            "change_summary": "Add lesson sections",
+            "content": {
+                "notes": {
+                    "title": "Understanding Fractions",
+                    "sections": [
+                        {
+                            "heading": "What is a fraction?",
+                            "body": "A fraction represents part of a whole divided into equal pieces.",
+                            "example": "One half means one of two equal parts.",
+                        },
+                        {
+                            "heading": "Numerator and denominator",
+                            "body": "The numerator counts selected parts and the denominator counts equal parts in total.",
+                            "example": "In three fourths, three is the numerator and four is the denominator.",
+                        },
+                        {
+                            "heading": "Compare fractions",
+                            "body": "Compare fractions by using equal denominators or equivalent values.",
+                            "example": "One half is greater than one third.",
+                        },
+                    ],
+                    "key_points": ["A denominator cannot be zero.", "The numerator counts selected parts."],
+                },
+                "questions": {"questions": questions},
+            },
+        },
+    )
+    assert updated.status_code == 200, updated.text
+
+    lesson = quiz_client.get(f"/api/notes/{note_id}/topics/{topic_id}/lesson")
+    assert lesson.status_code == 200, lesson.text
+    body = lesson.json()
+    assert body["subject"] == "Mathematics"
+    assert body["content_version"] == 2
+    assert body["lesson"]["format"] == "guided_sections"
+    assert len(body["lesson"]["steps"]) == 3
+    assert body["lesson"]["steps"][0]["heading"] == "What is a fraction?"
+    assert body["lesson"]["steps"][0]["example"] == "One half means one of two equal parts."
+    assert len(body["lesson"]["key_points"]) == 2
+    assert len(body["questions"]) == 3
+    assert all(
+        not ({"correct_index", "explanation", "misunderstanding"} & set(question))
+        for question in body["questions"]
+    )
+
+    authenticate(USER_B)
+    assert quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/lesson"
+    ).status_code == 404
+
+
 def test_quiz_attempt_is_server_graded_private_and_idempotent(quiz_client, monkeypatch):
     authenticate(USER_A)
     note_id, topic_id = _create_quiz_topic(quiz_client, monkeypatch)
