@@ -38,6 +38,7 @@ class NotesMakerGenerationBridge:
         topic_id: int,
         access_token: str,
         additional_instructions: str = "",
+        expected_content_version: int | None = None,
     ) -> dict[str, Any]:
         """Generate one topic, then save it using the version read before planning.
 
@@ -59,6 +60,17 @@ class NotesMakerGenerationBridge:
         expected_version = generation.get("content_version")
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise NotesMakerGenerationError("NOTES-MAKER topic has an invalid content version")
+        if expected_content_version is not None:
+            if (
+                isinstance(expected_content_version, bool)
+                or not isinstance(expected_content_version, int)
+                or expected_content_version < 0
+            ):
+                raise ValueError("expected_content_version must be a non-negative integer")
+            if expected_version != expected_content_version:
+                raise NotesMakerGenerationError(
+                    "The topic changed after this generation job was queued"
+                )
 
         note_data = note.get("note_data")
         note_data = note_data if isinstance(note_data, dict) else {}
