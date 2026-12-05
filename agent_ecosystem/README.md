@@ -137,8 +137,8 @@ See `../docs/AGENT_ECOSYSTEM_MASTER_ARCHITECTURE.md` for the full design.
 ## Research evidence foundation
 
 The research package currently provides policy-aware source URL validation,
-an in-memory provenance registry, stable citation IDs, content hashes, duplicate
-content lookup, and document-size limits. Fetch adapters are deliberately
+a provenance registry with both in-memory and durable SQLite implementations,
+stable citation IDs, content hashes, duplicate-content lookup, and storage limits. Fetch adapters are deliberately
 separate: they must check robots permission and site terms before registration,
 and must validate resolved IP addresses at connection time to prevent DNS
 rebinding and private-network SSRF. The registry does not crawl the web by itself.
@@ -385,7 +385,12 @@ The search gateway and browser gateway share the private gateway deployment and
 its explicit domain policy. The sample allow-list includes the API hosts and
 the stable DOI resolver; extend it only after reviewing each source domain's
 current terms. Crossref results use DOI resolver URLs rather than arbitrary
-publisher landing hosts. The search catalog's evidence registry is currently
-in-memory within the gateway process; durable cross-restart evidence storage is
-a separate follow-up and citations already returned to a running task remain in
-its task output.
+publisher landing hosts. The gateway uses `SQLiteResearchSourceRegistry` at
+`RESEARCH_EVIDENCE_DB_PATH` (default `/var/lib/agent-ecosystem/evidence.sqlite3`).
+Mount a persistent private volume at `/var/lib/agent-ecosystem` in the gateway
+container. Citation IDs remain stable across restarts; the store uses WAL,
+atomic inserts, schema-version checks, and configurable source/content limits.
+It stores evidence and provenance only, never credentials. SQLite is a
+single-gateway-instance store; use a shared transactional database adapter
+before horizontally scaling the gateway. See `deploy/README.md` for volume,
+backup, restore, and retention guidance.
