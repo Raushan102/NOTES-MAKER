@@ -10,6 +10,17 @@ sentence of each step, the quiz questions and the chat replies.
 The private subject-note flow does not use demo seed content. The legacy demo
 flow can still use seed fallback when explicitly enabled.
 
+## Database migrations
+
+For Supabase PostgreSQL, apply `migrations/001_user_notes_rls.sql` through
+`migrations/012_force_private_note_rls.sql` in numerical order before starting
+this backend. Migration 012 forces row-level security on every private-note
+table; the API reapplies the authenticated database role and JWT claims at the
+start of each transaction, including transactions opened after a commit. The
+backend checks the migration marker at startup and refuses an outdated schema.
+Do not run these migrations against a production project until its backup and
+migration window are prepared.
+
 ## Requirements
 
 - Python 3.11 or newer
