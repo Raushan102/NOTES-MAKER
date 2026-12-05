@@ -659,6 +659,89 @@ def get_note_topic(
     }
 
 
+@router.get("/{note_id}/topics/{topic_id}/quiz")
+def get_note_topic_quiz(
+    note_id: int,
+    topic_id: int,
+    content_version: int | None = Query(default=None, ge=1),
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> dict[str, Any]:
+    """Return a private topic's quiz without revealing its answer key."""
+    note = _owned_note(db, note_id, user["id"])
+    topic = db.scalar(
+        select(NoteTopic).where(
+            NoteTopic.id == topic_id,
+            NoteTopic.note_id == note_id,
+        )
+    )
+    if topic is None:
+        raise HTTPException(status_code=404, detail="Topic not found.")
+
+    if content_version is None:
+        syllabus = _latest_completed_syllabus(db, note_id)
+        if syllabus is None or topic.generation_status == "archived":
+            raise HTTPException(status_code=409, detail="This topic is not in the current syllabus.")
+        placed = db.scalar(
+            select(NoteTopicPlacement.id).where(
+                NoteTopicPlacement.note_id == note_id,
+                NoteTopicPlacement.syllabus_version_id == syllabus.id,
+                NoteTopicPlacement.topic_id == topic_id,
+            ).limit(1)
+        )
+        if placed is None:
+            raise HTTPException(status_code=409, detail="This topic is not in the current syllabus.")
+        selected_version = topic.content_version
+    else:
+        selected_version = content_version
+
+    if selected_version < 1:
+        raise HTTPException(status_code=404, detail="Quiz content not found.")
+
+    content_row = db.scalar(
+        select(NoteTopicContentVersion).where(
+            NoteTopicContentVersion.note_id == note_id,
+            NoteTopicContentVersion.topic_id == topic_id,
+            NoteTopicContentVersion.version == selected_version,
+        )
+    )
+    if content_row is None:
+        raise HTTPException(status_code=404, detail="Quiz content version not found.")
+
+    content = content_row.content if isinstance(content_row.content, dict) else {}
+    question_set = content.get("questions")
+    questions = question_set.get("questions") if isinstance(question_set, dict) else None
+    if not isinstance(questions, list) or not questions:
+        raise HTTPException(status_code=404, detail="This content version has no quiz.")
+
+    safe_questions: list[dict[str, Any]] = []
+    for index, question in enumerate(questions):
+        if not isinstance(question, dict):
+            continue
+        options = question.get("options")
+        if not isinstance(options, list) or len(options) != 4:
+            continue
+        safe_questions.append({
+            "index": index,
+            "stem": question.get("stem"),
+            "options": [
+                option.get("text") if isinstance(option, dict) else str(option)
+                for option in options
+            ],
+            "difficulty": question.get("difficulty"),
+        })
+    if len(safe_questions) != len(questions):
+        raise HTTPException(status_code=500, detail="The saved quiz content is invalid.")
+
+    return {
+        "note_id": note.id,
+        "topic_id": topic.id,
+        "topic_title": topic.title,
+        "content_version": selected_version,
+        "questions": safe_questions,
+    }
+
+
 @router.put("/{note_id}/topics/{topic_id}/content")
 def save_topic_content(
     note_id: int,
