@@ -613,12 +613,13 @@ migration files in order in **Supabase Dashboard → SQL Editor**:
 9. `backend/migrations/009_private_note_quiz_answer_keys.sql`
 10. `backend/migrations/010_note_practice_tests.sql`
 11. `backend/migrations/011_note_remedial_quiz_attempts.sql`
+12. `backend/migrations/012_force_private_note_rls.sql`
 
 These migrations create and secure the private-note tables, associate each
 content revision with the syllabus version under which it was created, harden
 hierarchy constraints, owner-scoped generation jobs and progress events, server-graded quiz attempts, revision-specific performance, remedial content, private note chat, multi-topic practice tests and private answer-key storage.
 PostgreSQL startup does not create those tables automatically; it checks that
-migration level 11 has been recorded and fails closed if the required schema is missing. For
+migration level 12 has been recorded and fails closed if the required schema is missing. For
 PostgreSQL requests, the backend switches to the `authenticated` role and sets
 the verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
 
@@ -658,7 +659,7 @@ Start the API:
 uvicorn app.main:app --reload
 ```
 
-For Supabase PostgreSQL, run migrations 001 through 011 in order in the SQL
+For Supabase PostgreSQL, run migrations 001 through 012 in order in the SQL
 Editor before starting this backend version. PostgreSQL startup creates only
 legacy demo tables; private-note tables are migration-managed and startup
 refuses to run if the migration marker is missing. Keep the API running while
@@ -810,7 +811,8 @@ Example:
 - `GET /api/notes/{note_id}/topics/{topic_id}/performance` returns the selected topic's revision history; add `?content_version=2` to filter one revision.
 - Performance is kept separate for each content revision, so a newly generated quiz does not mix its results with an older quiz. Scores use the latest ten answers with the same recency weighting as the original learning rules. A topic is marked weak after at least three answers below the configured threshold, and mastered after at least five answers above the configured threshold.
 - `POST /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/submit` — server-grade the remedial quiz for that exact remedial revision. Explanations and correct answers are returned only after submission. An optional idempotency key makes retries safe.
-- `GET /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/attempts/{attempt_id}` — retrieve the authenticated owner's submitted remedial attempt.
+- `GET /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/attempts` — list the authenticated owner's attempts for this exact source-content and remedial revision.
+- `GET /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/attempts/{attempt_id}` — retrieve one of the authenticated owner's submitted remedial attempts.
 - `POST /api/notes/{note_id}/topics/{topic_id}/remedial/generate?content_version=1` generates focused remedial material only when that exact revision is marked weak. The generation uses the student's actual incorrect answers and saved subject/language instructions, then independently checks the two follow-up questions and reviews the material.
 - `GET /api/notes/{note_id}/topics/{topic_id}/remedial?content_version=1` retrieves the latest remedial revision for that topic content version.
 
@@ -834,7 +836,7 @@ Remedial notes are stored separately from the approved topic notes and quiz. Reg
 - Conversations are isolated by owner, note and selected topic. Topic conversations do not leak into another topic's history. A note chat cannot read another user's note.
 - Dost is read-only. It can explain and clarify material but cannot modify notes, change syllabi, update reading progress or submit quizzes. Those actions remain explicit API operations.
 
-Migration 008 creates the private chat-message table with same-note foreign keys and owner-only RLS policies. Migration 009 moves topic and remedial quiz answer keys into the non-exposed PostgreSQL `private` schema and removes them from public note JSON. Migration 010 adds owner-scoped multi-topic practice-test sessions. Migration 011 adds owner-scoped, revision-specific remedial quiz attempts.
+Migration 008 creates the private chat-message table with same-note foreign keys and owner-only RLS policies. Migration 009 moves topic and remedial quiz answer keys into the non-exposed PostgreSQL `private` schema and removes them from public note JSON. Migration 010 adds owner-scoped multi-topic practice-test sessions. Migration 011 adds owner-scoped, revision-specific remedial quiz attempts. Migration 012 forces RLS on every private-note table, including chat, practice-test and remedial-attempt tables.
 
 ### Reading progress
 
@@ -857,7 +859,7 @@ position constraints for root and nested topics. Migration 005 adds durable
 owner-scoped generation jobs and replayable progress events with RLS. Migration 006
 adds owner-scoped quiz attempts and server-graded results with RLS. Migration 007
 adds per-revision performance aggregates and separately versioned remedial content.
-The backend checks migration level 11 before serving requests. Do not run these migrations against a live
+Migration 012 forces RLS on all private-note tables. The backend reapplies the authenticated role and verified JWT claims at the start of every database transaction, including after commits. The backend checks migration level 12 before serving requests. Do not run these migrations against a live
 database until the schema has been reviewed and backed up.
 
 The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend is not connected to the private-note generation API yet.
