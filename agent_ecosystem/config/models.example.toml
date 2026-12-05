@@ -53,3 +53,7 @@ fallback = ["demo_backup"]
 [roles.verifier]
 preferred = ["demo_reasoning"]
 fallback = ["demo_backup"]
+
+[roles.master]
+preferred = ["demo_reasoning"]
+fallback = ["demo_backup"]
