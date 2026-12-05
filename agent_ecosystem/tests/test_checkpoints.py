@@ -1,7 +1,9 @@
 import pytest
 
 from agent_ecosystem.agents import AgentRegistry, AgentRole
-from agent_ecosystem.checkpoints import CheckpointSerializationError, SQLiteCheckpointStore
+from agent_ecosystem.checkpoints import (
+    CheckpointSerializationError, SQLiteCheckpointStore, UnsafeResumeError,
+)
 from agent_ecosystem.orchestrator import MasterOrchestrator, WorkerAssignment
 from agent_ecosystem.tasks import Task, TaskStatus
 
@@ -103,3 +105,35 @@ async def test_orchestrator_persists_failed_worker_diagnostics(tmp_path):
     assert checkpoint.status == TaskStatus.FAILED
     assert checkpoint.errors[0]["kind"] == "timeout"
     assert report.attempts[0].kind.value == "timeout"
+
+
+def test_restore_running_retry_safe_task_after_restart(tmp_path):
+    store = SQLiteCheckpointStore(tmp_path / "tasks.sqlite3")
+    task = Task("resume safe work", {}, retry_safe=True, status=TaskStatus.RUNNING)
+    task.output = {"partial_result": "saved"}
+    store.save(task)
+
+    restored = store.restore_task(task.task_id)
+
+    assert restored.task_id == task.task_id
+    assert restored.status == TaskStatus.QUEUED
+    assert restored.retry_safe is True
+    assert restored.output == {"partial_result": "saved"}
+
+
+def test_restore_running_task_requires_retry_safe_declaration(tmp_path):
+    store = SQLiteCheckpointStore(tmp_path / "tasks.sqlite3")
+    task = Task("possibly side-effecting task", {}, status=TaskStatus.RUNNING)
+    store.save(task)
+
+    with pytest.raises(UnsafeResumeError):
+        store.restore_task(task.task_id)
+
+
+def test_restore_rejects_terminal_task(tmp_path):
+    store = SQLiteCheckpointStore(tmp_path / "tasks.sqlite3")
+    task = Task("already completed", {}, status=TaskStatus.COMPLETED)
+    store.save(task)
+
+    with pytest.raises(ValueError, match="terminal"):
+        store.restore_task(task.task_id)
