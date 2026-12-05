@@ -128,6 +128,8 @@ class FakeLocator:
         return 0
 
     async def evaluate(self, _script):
+        if self.kind == "submit":
+            return "button"
         if self.kind == "input":
             return {
                 "type": "search",
