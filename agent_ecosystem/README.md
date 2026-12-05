@@ -48,6 +48,16 @@ platform raises `UnsafeResumeError` so an operator can reconcile possible extern
 side effects. Task input/output must be JSON serializable. Protect the checkpoint
 file with appropriate filesystem permissions because it may contain user content.
 
+Parent/child plans also persist each child's trusted registered role. After a
+restart, call `await orchestrator.resume_task(parent_task_id)`. The runtime
+reuses outputs from completed children and dispatches only incomplete children
+that can be safely restored. It blocks automatic resume if a child was running
+without `retry_safe=True`, has terminal failure/cancellation, is missing its
+role assignment, or no longer satisfies the registered role's capabilities and
+tool grants. Reconcile ambiguous external side effects before explicitly
+resubmitting such work. Existing checkpoint databases are upgraded with the
+nullable role column when opened.
+
 ## Optional LangGraph orchestration
 
 Install `python -m pip install -e ".[langgraph]"`, then use
