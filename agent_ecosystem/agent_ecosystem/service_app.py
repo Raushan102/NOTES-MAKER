@@ -114,10 +114,14 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
                 raise ValueError("research.browser_render requires a valid URL string")
             canonical_url = canonicalize_source_url(url)
             result = await browser_client.render(canonical_url)
+            # Leave room for URL, citation and metadata inside BaseAgent's bounded
+            # tool-result context budget; preserve a clear truncation signal.
+            text_limit = 18_000
             return {
                 "url": canonical_url,
                 "citation_id": hashlib.sha256(canonical_url.encode("utf-8")).hexdigest()[:16],
-                "text": result.text,
+                "text": result.text[:text_limit],
+                "truncated": len(result.text) > text_limit,
                 "content_type": result.content_type,
                 "metadata": result.metadata,
             }
