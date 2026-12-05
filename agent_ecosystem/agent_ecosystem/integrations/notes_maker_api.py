@@ -69,7 +69,7 @@ class NotesMakerAPIClient:
         }
         body = None
         if json is not None:
-            body = json_module.dumps(json, separators=(",", ":")).encode("utf-8")
+            body = json_module.dumps(json, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
             if len(body) > self.config.max_response_bytes:
                 raise ValueError("NOTES-MAKER API request exceeds the configured byte limit")
             headers["Content-Type"] = "application/json"
@@ -141,6 +141,14 @@ class NotesMakerAPIClient:
             raise ValueError("expected_version must be a non-negative integer")
         if not isinstance(content, dict):
             raise TypeError("content must be a JSON object")
+        try:
+            encoded_content = json_module.dumps(
+                content, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("content must contain valid JSON values") from exc
+        if len(encoded_content) > 100_000:
+            raise ValueError("NOTES-MAKER topic content cannot exceed 100,000 characters")
         if not change_summary.strip() or len(change_summary) > 500:
             raise ValueError("change_summary must contain 1 to 500 characters")
         payload = {
