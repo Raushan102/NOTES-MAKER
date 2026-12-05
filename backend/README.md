@@ -595,11 +595,13 @@ migration files in order in **Supabase Dashboard → SQL Editor**:
 2. `backend/migrations/002_structured_user_notes.sql`
 3. `backend/migrations/003_note_relationship_integrity.sql`
 4. `backend/migrations/004_note_history_and_constraints.sql`
+5. `backend/migrations/005_note_generation_jobs.sql`
 
 These migrations create and secure the private-note tables, associate each
-content revision with the syllabus version under which it was created, and
-harden hierarchy constraints. PostgreSQL startup does not create those tables
-automatically; it checks that migration level 4 has been recorded and fails closed if the required schema is missing. For
+content revision with the syllabus version under which it was created, harden
+hierarchy constraints, and add owner-scoped generation jobs and progress events.
+PostgreSQL startup does not create those tables automatically; it checks that
+migration level 5 has been recorded and fails closed if the required schema is missing. For
 PostgreSQL requests, the backend switches to the `authenticated` role and sets
 the verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
 
@@ -639,7 +641,7 @@ Start the API:
 uvicorn app.main:app --reload
 ```
 
-For Supabase PostgreSQL, run migrations 001, 002, 003 and 004 in order in the SQL
+For Supabase PostgreSQL, run migrations 001, 002, 003, 004 and 005 in order in the SQL
 Editor before starting this backend version. PostgreSQL startup creates only
 legacy demo tables; private-note tables are migration-managed and startup
 refuses to run if the migration marker is missing. Keep the API running while
@@ -731,6 +733,36 @@ Content-Type: application/json
 
 `expected_version` is required. The backend uses an atomic version check and returns HTTP 409 if another update has already changed the topic. This is the safety mechanism intended for future DOST/MCP edits too.
 
+### Generate notes and quiz for a topic
+
+```http
+POST /api/notes/{note_id}/topics/{topic_id}/generate
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+Send an empty JSON object to generate the topic for the first time:
+
+```json
+{}
+```
+
+The job uses the note's subject, language, current unit/topic path and saved
+instruction snapshot. It creates study notes and five multiple-choice questions,
+then independently checks the quiz answers and reviews the generated material.
+It does not use the legacy demo seed content or assume a computer-science subject.
+
+The response includes a job ID. Follow its status and replayable progress events:
+
+- `GET /api/notes/{note_id}/generation-jobs/{job_id}`
+- `GET /api/notes/{note_id}/generation-jobs/{job_id}/events`
+
+If content already exists, generation returns the existing revision instead of
+replacing it. Send `{"force": true}` to create a new revision. A failed
+regeneration leaves the previous content revision intact. If the syllabus or
+topic changes while generation is running, the result is rejected rather than
+saved against the wrong syllabus version.
+
 ### Reading progress
 
 - `PUT /api/notes/{note_id}/topics/{topic_id}/reading-progress` — save percentage, status and last section.
@@ -743,13 +775,14 @@ Reading progress and reading events are stored separately from generated topic c
 
 ### Database migration
 
-For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001, 002, 003 and 004 in order in the
+For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001, 002, 003, 004 and 005 in order in the
 Supabase SQL Editor. Migration 003 adds composite foreign keys that ensure
 units, topic placements, content revisions and reading progress cannot connect
 records belonging to different notes or syllabus versions. Migration 004 links
 content revisions to the syllabus version that produced them and adds unique
-position constraints for root and nested topics. The backend checks migration
-level 4 before serving requests. Do not run these migrations against a live
+position constraints for root and nested topics. Migration 005 adds durable
+owner-scoped generation jobs and replayable progress events with RLS. The backend
+checks migration level 5 before serving requests. Do not run these migrations against a live
 database until the schema has been reviewed and backed up.
 
-The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend and per-topic generation workflow are also not connected to the new API yet.
+The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend is not connected to the private-note generation API yet.
