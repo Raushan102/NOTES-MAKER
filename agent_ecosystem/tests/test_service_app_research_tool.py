@@ -70,7 +70,7 @@ async def test_build_generation_bridge_registers_research_search_with_dual_grant
         return SimpleNamespace(run=fake_run)
 
     monkeypatch.setattr(service_app, "ModelRegistryStore", FakeRegistryStore)
-    monkeypatch.setattr(service_app, "build_langchain_providers", lambda registry: {})
+    monkeypatch.setattr(service_app, "build_langchain_providers", lambda registry, **kwargs: {})
     monkeypatch.setattr(service_app, "ModelRouter", FakeRouter)
     monkeypatch.setattr(service_app, "SQLiteCheckpointStore", lambda path: object())
     monkeypatch.setattr(service_app, "RemoteResearchSearchClient", lambda *a, **k: fake_search)
