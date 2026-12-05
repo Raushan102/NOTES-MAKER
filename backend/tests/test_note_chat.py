@@ -1,6 +1,7 @@
 """Tests for private, subject-aware Dost conversations."""
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.auth import get_current_user
@@ -10,6 +11,13 @@ from tests.fakes import parse_sse
 
 USER_A = "11111111-1111-4111-8111-111111111111"
 USER_B = "22222222-2222-4222-8222-222222222222"
+
+
+@pytest.fixture
+def quiz_client():
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.pop(get_current_user, None)
 
 
 def authenticate(user_id: str) -> None:
