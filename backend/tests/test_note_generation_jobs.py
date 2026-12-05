@@ -330,4 +330,4 @@ def test_private_agent_progress_callback_requires_service_secret_and_is_monotoni
     )
     assert status_response.status_code == 200
     assert status_response.json()["progress"] == 35
-    assert status_response.json()["stage"] == "Planning the task"
+    assert status_response.json()["stage"] == "Executing planned work packages"
