@@ -2,14 +2,17 @@
 
 A provider-neutral, configuration-driven multi-agent runtime. This package is deliberately separate from the NOTES-MAKER application.
 
-## Current foundation
+## Implemented foundation
 
-- Model catalog and routing are loaded from TOML configuration; agents never instantiate provider SDK clients or hardcode model IDs.
-- Provider adapters are registered by application/bootstrap code. The included deterministic fake provider is for tests and local development.
-- Agent roles are registered in code by trusted platform bootstrap. Runtime models cannot register executable code or grant tools.
-- Task contracts, bounded parallel worker execution, validation hooks, and structured failure reports.
-- A deny-by-default tool policy. No host filesystem, shell, Git-write, migration, or application-source editing tools are provided.
-- Standard-library-only runtime (Python 3.11+).
+- TOML model registry with hot reload after validated configuration changes.
+- Capability-aware Model Router with configured fallback and per-attempt diagnostics.
+- Optional generic LangChain chat adapter; provider/model identifiers remain configuration data.
+- Dynamic model-assisted planner that chooses only trusted, registered agent roles.
+- Registered agent roles and bounded concurrent worker execution.
+- Structured task contracts and failure reports.
+- Provider health cooldown primitive.
+- Deny-by-default tool grants. No host filesystem, shell, Git-write, migration, or application-source editing tools are exposed.
+- NOTES-MAKER API integration contract; no direct database access.
 
 ## Quick start
 
@@ -17,23 +20,50 @@ From this directory:
 
 ```powershell
 python -m pip install -e ".[dev]"
-pytest
+python -m pytest -q
 ```
 
-Copy `config/models.example.toml` to a private local configuration file and set provider credentials in environment variables. Never commit API keys.
+Copy `config/models.example.toml` to a private local file such as `config/models.toml`. Keep credentials in environment variables and never commit API keys.
 
-## Model configuration
+## Change a model without changing agent code
 
-The TOML file declares provider/model catalog entries and role preferences. The model router resolves logical roles and required capabilities at runtime. Changing the configured model does not require changing an agent implementation.
+1. Add or edit a provider/model entry in the trusted TOML configuration.
+2. Assign the model key to the appropriate logical role (planner, worker, verifier, etc.).
+3. Save the file. `ModelRegistryStore` reloads it on the next routing decision after validating the full configuration.
+4. Existing tasks should retain a configuration snapshot when durable task persistence is added; new tasks use the new configuration.
 
-The included fake adapter is intentionally not a production LLM provider. A real provider adapter can be added behind the `ModelProvider` protocol and registered during trusted application bootstrap. Provider-specific model IDs and credentials belong in configuration/environment, not agent source code.
+The router filters disabled/unavailable providers and incompatible capabilities. It tries only configured fallback candidates. Invalid credentials are not retried against other models on the same provider account; a separately configured provider may be used. If all candidates fail, the routing exception retains the redacted attempt history.
 
-## Security boundary
+## Real provider adapters
 
-Runtime workers receive only explicitly granted registered tools. This foundation does not expose arbitrary filesystem or shell operations. In particular, no tool can write to the NOTES-MAKER or ecosystem source tree. The platform's own source changes remain in the normal developer-controlled Git workflow.
+The core runtime has no mandatory provider SDK dependency. The optional LangChain adapter uses `init_chat_model` and a configured `model_provider` value.
+
+Install the required provider integration (for example, the matching LangChain Google GenAI or Anthropic package), configure the provider in TOML, and bootstrap it:
+
+```python
+from agent_ecosystem.models import ModelRegistry, ModelRouter
+from agent_ecosystem.provider_factory import build_langchain_providers
+
+registry = ModelRegistry.from_toml("config/models.toml")
+providers = build_langchain_providers(registry)
+router = ModelRouter(registry, providers)
+```
+
+Provider credentials are supplied through the provider's documented environment variable. Never put credentials in TOML or source code. The included fake provider is for deterministic tests and offline development, not production inference.
+
+## Runtime safety boundary
+
+Agent roles and their handlers are registered by trusted platform bootstrap. The model planner may select registered roles, but cannot create executable agent code or grant permissions.
+
+Runtime workers receive only explicitly granted registered tools. This foundation exposes no arbitrary filesystem or shell tool and no tool for writing NOTES-MAKER or ecosystem source code. The platform's own source changes remain in the normal developer-controlled Git workflow.
 
 ## NOTES-MAKER integration
 
-The future adapter should call NOTES-MAKER's authenticated application/domain API and return structured results. It must not connect directly to the application's production database or bypass its ownership, validation, or RLS rules. The initial integration should be contract-tested with a fake adapter before any live generation flow is enabled.
+The application adapter must call NOTES-MAKER's authenticated API/domain layer and return structured artifacts. It must not connect directly to the application database or bypass ownership, validation, or RLS rules. See `agent_ecosystem/integrations/notes_maker_contract.md`.
+
+Testing is split into:
+- backend/API tests with no live agent dependency;
+- ecosystem tests with deterministic fake providers;
+- opt-in real-provider and end-to-end generation tests.
 
 See `../docs/AGENT_ECOSYSTEM_MASTER_ARCHITECTURE.md` for the full design.
