@@ -183,3 +183,8 @@ acquisition service and trusted adapter's responsibilities.
 ### Crossref scholarly search provider
 
 `CrossrefSearchProvider` implements the shared `SearchProvider` contract using the public Crossref Works API. It returns normalized publication titles, publisher metadata, publication dates, and DOI links. Requests and response sizes are bounded, the API host and endpoint are fixed to the official Crossref Works endpoint, and all HTTP traffic goes through the injected trusted fetcher. DOI links are references only; publisher-page acquisition remains subject to domain, robots/terms, redirect, and transport policy. The provider does not download full-text papers.
+
+
+### Optional OCR for scanned PDFs
+
+Install `python -m pip install -e ".[research-ocr]"` and install the Tesseract OCR binary on the host. Register `TesseractPDFOCRExtractor` after or instead of `PyMuPDFExtractor` in the trusted extractor list when scanned-page fallback is required. It preserves native text, OCRs only pages without embedded text, keeps 1-based page boundaries, and applies page-count, render-DPI, pixel-count, and per-page timeout limits. PDF bytes and rendered page images are processed in memory; no agent filesystem tool is introduced. The OCR executable is a separate system dependency and must be installed and patched by the operator.
