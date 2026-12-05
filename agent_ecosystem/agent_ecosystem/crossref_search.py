@@ -91,9 +91,14 @@ class CrossrefSearchProvider:
             if not isinstance(doi, str) or not _DOI.fullmatch(doi.strip()):
                 continue
             doi = doi.strip()
-            # Keep the stable DOI resolver as the citation URL. Publisher landing
-            # hosts vary by record and must be separately reviewed before fetching.
-            candidate_url = f"https://doi.org/{doi}"
+            # Use a publisher URL only when the caller explicitly constrains
+            # results to those domains; otherwise use the stable DOI resolver.
+            landing_url = item.get("URL")
+            candidate_url = (
+                landing_url
+                if request.domains and isinstance(landing_url, str) and landing_url.startswith("https://")
+                else f"https://doi.org/{doi}"
+            )
             try:
                 doi_url = canonicalize_source_url(candidate_url)
             except ResearchPolicyDenied:
