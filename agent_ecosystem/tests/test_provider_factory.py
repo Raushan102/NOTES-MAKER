@@ -1,4 +1,7 @@
-from agent_ecosystem.models import ModelRegistryStore
+import pytest
+
+from agent_ecosystem.models import ModelConfigurationError, ModelRegistryStore, ModelRegistry
+from agent_ecosystem.provider_factory import build_langchain_providers
 from agent_ecosystem.provider_factory import ConfigDrivenProviders
 
 
@@ -93,3 +96,22 @@ def test_provider_adapter_is_removed_when_provider_is_disabled(tmp_path, monkeyp
         encoding="utf-8",
     )
     assert providers.get("primary") is None
+
+
+def test_enabled_unsupported_adapter_fails_fast_in_dynamic_provider_factory(tmp_path):
+    path = tmp_path / "models.toml"
+    path.write_text(
+        _config('[providers.primary]\\nadapter = "fake"\\nenabled = true'),
+        encoding="utf-8",
+    )
+    providers = ConfigDrivenProviders(ModelRegistryStore(path))
+    with pytest.raises(ModelConfigurationError, match="unsupported adapter 'fake'"):
+        providers.get("primary")
+
+
+def test_enabled_unsupported_adapter_fails_fast_in_static_provider_factory():
+    registry = ModelRegistry.from_toml(
+        __import__("pathlib").Path(__file__).parents[1] / "config" / "models.example.toml"
+    )
+    with pytest.raises(ModelConfigurationError, match="unsupported adapter 'fake'"):
+        build_langchain_providers(registry)

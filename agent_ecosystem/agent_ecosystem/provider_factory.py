@@ -42,7 +42,9 @@ class ConfigDrivenProviders:
         if cached is not None and cached[0] == signature:
             return cached[1]
         if config.adapter != "langchain":
-            return default
+            raise ModelConfigurationError(
+                f"Provider '{name}' uses unsupported adapter '{config.adapter}'"
+            )
         if not config.model_provider:
             raise ModelConfigurationError(
                 f"Provider '{name}' uses the LangChain adapter but has no model_provider"
@@ -79,8 +81,12 @@ def build_langchain_providers(
 
     providers: dict[str, Any] = {}
     for name, config in registry.providers.items():
-        if not config.enabled or config.adapter != "langchain":
+        if not config.enabled:
             continue
+        if config.adapter != "langchain":
+            raise ModelConfigurationError(
+                f"Provider '{name}' uses unsupported adapter '{config.adapter}'"
+            )
         if not config.model_provider:
             raise ModelConfigurationError(
                 f"Provider '{name}' uses the LangChain adapter but has no model_provider"
