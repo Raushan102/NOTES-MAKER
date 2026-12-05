@@ -109,3 +109,30 @@ def test_default_runtime_assigns_schemas_to_master_and_verifier():
     assert master.output_schema == MASTER_OUTPUT_SCHEMA
     assert verifier.output_schema == VERIFIER_OUTPUT_SCHEMA
 
+
+
+def test_google_genai_structured_schemas_construct_without_network_calls(monkeypatch):
+    pytest.importorskip("langchain_google_genai")
+    from langchain.chat_models import init_chat_model
+
+    from agent_ecosystem.planning import PLANNER_OUTPUT_SCHEMA
+    from agent_ecosystem.runtime import MASTER_OUTPUT_SCHEMA, VERIFIER_OUTPUT_SCHEMA
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "unit-test-key-not-a-real-credential")
+    model = init_chat_model(
+        model="gemini-3.8-flash",
+        model_provider="google_genai",
+        api_key="unit-test-key-not-a-real-credential",
+        timeout=1,
+    )
+    for schema in (
+        PLANNER_OUTPUT_SCHEMA,
+        MASTER_OUTPUT_SCHEMA,
+        VERIFIER_OUTPUT_SCHEMA,
+    ):
+        runnable = model.with_structured_output(
+            schema,
+            method="json_schema",
+            include_raw=True,
+        )
+        assert runnable is not None

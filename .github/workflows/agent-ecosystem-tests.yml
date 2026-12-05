@@ -31,7 +31,7 @@ jobs:
           cache: pip
           cache-dependency-path: agent_ecosystem/pyproject.toml
       - name: Install test dependencies
-        run: python -m pip install -e ".[dev,langgraph,research-http,research-browser,notes-api,service]"
+        run: python -m pip install -e ".[dev,langchain,google,langgraph,research-http,research-browser,notes-api,service]"
       - name: Run ecosystem tests
         run: python -m pytest -q
       - name: Build private service container
