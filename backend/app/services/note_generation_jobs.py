@@ -87,6 +87,25 @@ def _set_progress(
         db.commit()
 
 
+def _language_name(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return "English"
+    normalized = value.strip().replace("_", "-").casefold()
+    known = {
+        "en": "English",
+        "en-in": "English",
+        "hi": "Hindi",
+        "hi-in": "Hindi",
+        "bn": "Bengali",
+        "ta": "Tamil",
+        "te": "Telugu",
+        "mr": "Marathi",
+        "gu": "Gujarati",
+        "ur": "Urdu",
+    }
+    return known.get(normalized, value.strip())
+
+
 def _load_context(job_id: int, owner_id: str) -> dict[str, Any]:
     with _owner_session(owner_id) as db:
         job = db.scalar(
@@ -153,17 +172,32 @@ def _load_context(job_id: int, owner_id: str) -> dict[str, Any]:
         metadata = note_data.get("metadata")
         metadata = metadata if isinstance(metadata, dict) else {}
         instructions = syllabus.instructions_snapshot or {}
+        instructions = instructions if isinstance(instructions, dict) else {}
+        sibling_titles = db.scalars(
+            select(NoteTopicPlacement.title)
+            .where(
+                NoteTopicPlacement.note_id == job.note_id,
+                NoteTopicPlacement.syllabus_version_id == syllabus.id,
+                NoteTopicPlacement.unit_id == placement.unit_id,
+                NoteTopicPlacement.parent_placement_id == placement.parent_placement_id,
+            )
+            .order_by(NoteTopicPlacement.position)
+        ).all()
+        requested_language = instructions.get("language") or metadata.get("language") or "English"
         return {
             "note_id": note.id,
             "note_title": note.title,
             "subject": metadata.get("subject") or note.title,
             "description": metadata.get("description") or "",
-            "language": metadata.get("language") or "English",
-            "learner_level": instructions.get("learner_level", "beginner")
-            if isinstance(instructions, dict) else "beginner",
+            "language": _language_name(requested_language),
+            "learner_level": instructions.get(
+                "learner_level", instructions.get("explanation_level", "beginner")
+            ),
             "unit_title": unit.title if unit is not None else "",
             "topic_title": topic.title,
             "topic_path": path,
+            "sibling_topics": sibling_titles,
+            "syllabus_text": syllabus.raw_text,
             "syllabus_version": syllabus.version,
             "instructions": instructions,
         }
