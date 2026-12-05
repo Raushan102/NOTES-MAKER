@@ -196,10 +196,22 @@ def test_quiz_attempt_is_server_graded_private_and_idempotent(quiz_client, monke
     )
     assert fetched.status_code == 200
     assert fetched.json()["score"] == 1
+    history = quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/quiz/attempts"
+    )
+    assert history.status_code == 200
+    assert [row["id"] for row in history.json()] == [result["id"]]
+    revision_history = quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/quiz/attempts?content_version=1"
+    )
+    assert [row["content_version"] for row in revision_history.json()] == [1]
 
     authenticate(USER_B)
     assert quiz_client.get(
         f"/api/notes/{note_id}/topics/{topic_id}/quiz/attempts/{result['id']}"
+    ).status_code == 404
+    assert quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/quiz/attempts"
     ).status_code == 404
     assert quiz_client.post(
         f"/api/notes/{note_id}/topics/{topic_id}/quiz/attempts",
