@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from app.schemas.note_generation import NoteGeneratedContent, NoteGenerationNotes, NoteGenerationRequest
 from app.schemas.notes import NotesSection
+from app.schemas.note_hierarchy import NoteContentUpdate
 
 
 def test_generated_notes_require_multiple_sections_and_key_points():
@@ -168,5 +169,28 @@ def test_complete_generated_content_requires_both_quality_checks_to_pass():
                 "notes_ok": True,
                 "questions_ok": False,
                 "issues": ["Quiz answer key failed verification"],
+            },
+        )
+
+
+def test_any_note_content_writer_must_pass_svg_safety_validation():
+    unsafe_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+        '<script>alert(1)</script></svg>'
+    )
+    with pytest.raises(ValidationError):
+        NoteContentUpdate(
+            expected_version=0,
+            content={
+                "notes": {
+                    "sections": [{
+                        "visuals": [{
+                            "type": "static_svg",
+                            "svg_source": unsafe_svg,
+                            "alt_text": "Unsafe embedded script",
+                            "description": "This SVG contains executable script content.",
+                        }]
+                    }]
+                }
             },
         )
