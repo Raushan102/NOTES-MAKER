@@ -35,6 +35,7 @@ os.environ["WEAK_THRESHOLD"] = "0.6"
 os.environ["MASTERED_THRESHOLD"] = "0.85"
 # Tests decide for themselves what is in the database.
 os.environ["AUTO_LOAD_SEED"] = "false"
+os.environ["ENABLE_LEGACY_DEMO_API"] = "true"
 
 
 @pytest.fixture(scope="session", autouse=True)
