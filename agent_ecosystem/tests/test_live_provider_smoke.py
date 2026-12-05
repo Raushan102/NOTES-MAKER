@@ -11,7 +11,7 @@ from agent_ecosystem.live_provider_smoke import (
 
 
 class FakeTransport:
-    def __init__(self, robots_body=b"User-agent: *\\nAllow: /\\n", robots_status=200):
+    def __init__(self, robots_body=b"User-agent: *\nAllow: /\n", robots_status=200):
         self.robots_body = robots_body
         self.robots_status = robots_status
         self.calls = []
@@ -60,7 +60,7 @@ async def test_guarded_fetcher_checks_robots_before_provider_api_call():
 @pytest.mark.asyncio
 async def test_guarded_fetcher_fails_closed_when_robots_disallows_api_path():
     transport = FakeTransport(
-        robots_body=b"User-agent: *\\nDisallow: /w/api.php\\n"
+        robots_body=b"User-agent: *\nDisallow: /w/api.php\n"
     )
     guarded = RobotsAndTermsGuardedFetcher(
         transport=transport,
