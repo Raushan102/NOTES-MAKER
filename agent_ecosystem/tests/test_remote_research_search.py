@@ -158,3 +158,24 @@ async def test_search_gateway_persists_result_under_trusted_task_id():
         )
     assert response.status_code == 200
     assert catalog.calls[-1] == ("agents", None, 8, "task-a", None)
+
+
+@pytest.mark.asyncio
+async def test_remote_search_client_enforces_response_limit_during_streaming():
+    app = FastAPI()
+
+    @app.post("/internal/research-search")
+    async def oversized():
+        return {"results": [], "provider_errors": {"provider": "x" * 4096}}
+
+    transport = httpx.ASGITransport(app=app)
+    client = httpx.AsyncClient(transport=transport, base_url="http://gateway")
+    remote = RemoteResearchSearchClient(
+        "http://localhost:8000",
+        service_token="t" * 40,
+        max_response_bytes=1024,
+        client=client,
+    )
+    with pytest.raises(ValueError, match="configured limit"):
+        await remote.search("agents", task_id="task-a")
+    await client.aclose()
