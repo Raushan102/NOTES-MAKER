@@ -39,7 +39,7 @@ def create_note(
         note_data["instructions"] = (
             stored_instructions if isinstance(stored_instructions, dict) else {}
         )
-    note_data.setdefault("schema_version", 1)
+    note_data["schema_version"] = 1
     row = UserNote(owner_id=user["id"], title=payload.title, note_data=note_data)
     db.add(row)
     db.flush()
