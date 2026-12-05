@@ -289,6 +289,7 @@ async def run_note_generation_job(
             )
             try:
                 receipt = await client.generate_topic(
+                    job_id=job_id,
                     note_id=note_id,
                     topic_id=topic_id,
                     expected_content_version=expected_content_version,
