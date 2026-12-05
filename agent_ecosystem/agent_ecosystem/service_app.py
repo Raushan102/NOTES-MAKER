@@ -105,11 +105,16 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
         )
 
         async def render_public_page(arguments: dict[str, Any]) -> dict[str, Any]:
+            import hashlib
+            if set(arguments) != {"url"}:
+                raise ValueError("research.browser_render accepts only the url argument")
             url = arguments.get("url")
-            if not isinstance(url, str):
-                raise ValueError("research.browser_render requires a URL string")
+            if not isinstance(url, str) or not url.strip() or len(url) > 4096:
+                raise ValueError("research.browser_render requires a valid URL string")
             result = await browser_client.render(url)
             return {
+                "url": url,
+                "citation_id": hashlib.sha256(url.encode("utf-8")).hexdigest()[:16],
                 "text": result.text,
                 "content_type": result.content_type,
                 "metadata": result.metadata,
