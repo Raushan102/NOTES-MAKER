@@ -430,6 +430,14 @@ def test_weak_topic_generates_revision_scoped_remedial_content_without_answer_le
         f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/attempts/{graded['id']}"
     )
     assert old_attempt_under_new_revision.status_code == 404
+    old_revision_attempt = quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/attempts/{graded['id']}?content_version=1"
+    )
+    assert old_revision_attempt.status_code == 200
+    old_revision_history = quiz_client.get(
+        f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/attempts?content_version=1"
+    )
+    assert [row["id"] for row in old_revision_history.json()] == [graded["id"]]
     reused_across_revisions = quiz_client.post(
         f"/api/notes/{note_id}/topics/{topic_id}/remedial/1/submit",
         json={
