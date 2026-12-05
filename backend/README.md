@@ -600,12 +600,13 @@ migration files in order in **Supabase Dashboard → SQL Editor**:
 6. `backend/migrations/006_note_quiz_attempts.sql`
 7. `backend/migrations/007_note_topic_performance_and_remedial.sql`
 8. `backend/migrations/008_note_scoped_dost_chat.sql`
+9. `backend/migrations/009_private_note_quiz_answer_keys.sql`
 
 These migrations create and secure the private-note tables, associate each
 content revision with the syllabus version under which it was created, harden
 hierarchy constraints, owner-scoped generation jobs and progress events, server-graded quiz attempts, revision-specific performance, remedial content, and private note chat.
 PostgreSQL startup does not create those tables automatically; it checks that
-migration level 8 has been recorded and fails closed if the required schema is missing. For
+migration level 9 has been recorded and fails closed if the required schema is missing. For
 PostgreSQL requests, the backend switches to the `authenticated` role and sets
 the verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
 
@@ -645,7 +646,7 @@ Start the API:
 uvicorn app.main:app --reload
 ```
 
-For Supabase PostgreSQL, run migrations 001 through 008 in order in the SQL
+For Supabase PostgreSQL, run migrations 001 through 009 in order in the SQL
 Editor before starting this backend version. PostgreSQL startup creates only
 legacy demo tables; private-note tables are migration-managed and startup
 refuses to run if the migration marker is missing. Keep the API running while
@@ -810,7 +811,7 @@ Remedial notes are stored separately from the approved topic notes and quiz. Reg
 - Conversations are isolated by owner, note and selected topic. Topic conversations do not leak into another topic's history. A note chat cannot read another user's note.
 - Dost is read-only. It can explain and clarify material but cannot modify notes, change syllabi, update reading progress or submit quizzes. Those actions remain explicit API operations.
 
-Migration 008 creates the private chat-message table with same-note foreign keys and owner-only RLS policies. Chat messages are removed when their parent note is deleted.
+Migration 008 creates the private chat-message table with same-note foreign keys and owner-only RLS policies. Chat messages are removed when their parent note is deleted. Migration 009 moves topic and remedial quiz answer keys into the non-exposed PostgreSQL `private` schema and removes them from public note JSON.
 
 ### Reading progress
 
@@ -824,7 +825,7 @@ Reading progress and reading events are stored separately from generated topic c
 
 ### Database migration
 
-For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001 through 008 in order in the
+For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001 through 009 in order in the
 Supabase SQL Editor. Migration 003 adds composite foreign keys that ensure
 units, topic placements, content revisions and reading progress cannot connect
 records belonging to different notes or syllabus versions. Migration 004 links
@@ -833,7 +834,14 @@ position constraints for root and nested topics. Migration 005 adds durable
 owner-scoped generation jobs and replayable progress events with RLS. Migration 006
 adds owner-scoped quiz attempts and server-graded results with RLS. Migration 007
 adds per-revision performance aggregates and separately versioned remedial content.
-The backend checks migration level 8 before serving requests. Do not run these migrations against a live
+The backend checks migration level 9 before serving requests. Do not run these migrations against a live
 database until the schema has been reviewed and backed up.
 
 The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend is not connected to the private-note generation API yet.
+
+
+### Quiz answer-key storage
+
+Quiz question text and option labels remain in the public note content, but correct options, explanations and distractor-misconception metadata are stored separately in PostgreSQL's `private.note_topic_quiz_answer_keys` table. Migration 009 moves existing topic and remedial quiz keys and sanitizes the JSON already stored in public content tables. The backend recombines the private key only while grading a submission.
+
+**Keep the PostgreSQL `private` schema out of Supabase's exposed API schemas.** The application grants its authenticated database role the minimum table access needed for server-side grading, but the schema is deliberately not exposed through PostgREST. The SQLite development database maps this table into its local schema for tests.
