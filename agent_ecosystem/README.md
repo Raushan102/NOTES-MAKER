@@ -10,6 +10,8 @@ A provider-neutral, configuration-driven multi-agent runtime. This package is de
 - Dynamic model-assisted planner that chooses only trusted, registered agent roles.
 - Registered agent roles and bounded concurrent worker execution.
 - Structured task contracts and failure reports.
+- Optional SQLite checkpoint store for task inputs, status, partial outputs, and diagnostics; atomic revisions and safe restoration.
+- Optional LangGraph adapter for graph-level orchestration checkpoints.
 - Provider health cooldown primitive.
 - Deny-by-default tool grants. No host filesystem, shell, Git-write, migration, or application-source editing tools are exposed.
 - NOTES-MAKER API integration contract; no direct database access.
@@ -24,6 +26,37 @@ python -m pytest -q
 ```
 
 Copy `config/models.example.toml` to a private local file such as `config/models.toml`. Keep credentials in environment variables and never commit API keys.
+
+## Durable task checkpoints
+
+The runtime can persist its own task state to a separate SQLite file. This is not the
+NOTES-MAKER application database:
+
+```python
+from agent_ecosystem.checkpoints import SQLiteCheckpointStore
+from agent_ecosystem.orchestrator import MasterOrchestrator
+
+store = SQLiteCheckpointStore("runtime/agent-ecosystem.sqlite3")
+orchestrator = MasterOrchestrator(agents, checkpoint_store=store)
+```
+
+The store writes task state atomically and records revisions. On restart,
+`store.list_incomplete()` finds unfinished work and `store.restore_task(task_id)`
+rehydrates it. A task that was running when the process stopped is automatically
+restorable only when it was explicitly marked `retry_safe=True`; otherwise the
+platform raises `UnsafeResumeError` so an operator can reconcile possible external
+side effects. Task input/output must be JSON serializable. Protect the checkpoint
+file with appropriate filesystem permissions because it may contain user content.
+
+## Optional LangGraph orchestration
+
+Install `python -m pip install -e ".[langgraph]"`, then use
+`build_langgraph_app(orchestrator, planner, checkpointer=...)` and
+`initial_graph_state(task)`. Supply a durable LangGraph checkpointer and a stable
+`thread_id` in the graph invocation config for graph-level checkpointing. The
+SQLite task store remains responsible for worker-level progress and recovery
+diagnostics. The adapter invokes only the existing trusted Master Orchestrator;
+it does not create agents or grant tools dynamically.
 
 ## Change a model without changing agent code
 
