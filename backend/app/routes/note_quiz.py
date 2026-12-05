@@ -12,6 +12,7 @@ from app.auth import get_current_user
 from app.db import get_user_db
 from app.models import UserNote
 from app.services import learning
+from app.services.note_quiz_keys import restore_quiz_questions
 from app.note_models import (
     NoteQuizAttempt,
     NoteSyllabusVersion,
@@ -19,6 +20,7 @@ from app.note_models import (
     NoteTopicContentVersion,
     NoteTopicPlacement,
     NoteTopicPerformance,
+    NoteTopicQuizAnswerKey,
 )
 from app.schemas.note_quiz import NoteQuizAttemptCreate
 
@@ -159,17 +161,36 @@ def _load_quiz(
     questions = question_set.get("questions") if isinstance(question_set, dict) else None
     if not isinstance(questions, list) or not questions:
         raise HTTPException(status_code=404, detail="This content version has no quiz.")
-    for question in questions:
-        if (
-            not isinstance(question, dict)
-            or not isinstance(question.get("options"), list)
-            or len(question["options"]) != 4
-            or not isinstance(question.get("correct_index"), int)
-            or isinstance(question.get("correct_index"), bool)
-            or question["correct_index"] not in range(4)
-            or not all(isinstance(option, dict) for option in question["options"])
+
+    private_key = db.scalar(
+        select(NoteTopicQuizAnswerKey).where(
+            NoteTopicQuizAnswerKey.note_id == note_id,
+            NoteTopicQuizAnswerKey.topic_id == topic.id,
+            NoteTopicQuizAnswerKey.source_content_version == selected_version,
+            NoteTopicQuizAnswerKey.quiz_type == "topic",
+        )
+    )
+    try:
+        if private_key is not None:
+            questions = restore_quiz_questions(questions, private_key.answer_key)
+        elif not all(
+            isinstance(question, dict) and "correct_index" in question
+            for question in questions
         ):
-            raise HTTPException(status_code=500, detail="The saved quiz content is invalid.")
+            raise ValueError("The private quiz answer key is missing.")
+        for question in questions:
+            if (
+                not isinstance(question, dict)
+                or not isinstance(question.get("options"), list)
+                or len(question["options"]) != 4
+                or not isinstance(question.get("correct_index"), int)
+                or isinstance(question.get("correct_index"), bool)
+                or question["correct_index"] not in range(4)
+                or not all(isinstance(option, dict) for option in question["options"])
+            ):
+                raise ValueError("The saved quiz content is invalid.")
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail="The saved quiz content is invalid.") from exc
     return selected_version, questions
 
 
