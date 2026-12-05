@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import SessionLocal
+from app.config import get_settings
 from app.errors import ConflictError, NotFoundError
 from app.models import UserNote, utcnow
 from app.note_models import (
@@ -25,6 +26,7 @@ from app.note_models import (
     NoteUnit,
 )
 from app.services.note_generation import generate_topic_content
+from app.services.agent_ecosystem_client import AgentEcosystemClient
 from app.services.note_quiz_keys import split_quiz_content
 
 logger = logging.getLogger("app.note_generation_jobs")
@@ -235,8 +237,13 @@ def _mark_failed(job_id: int, owner_id: str, exc: Exception) -> None:
         db.commit()
 
 
-async def run_note_generation_job(job_id: int, owner_id: str) -> None:
+async def run_note_generation_job(
+    job_id: int, owner_id: str, access_token: str | None = None
+) -> None:
     """Generate in the background and save only if the source version is still current."""
+    expected_content_version: int | None = None
+    note_id: int | None = None
+    topic_id: int | None = None
     try:
         with owner_session(owner_id) as db:
             job = db.scalar(
@@ -247,6 +254,9 @@ async def run_note_generation_job(job_id: int, owner_id: str) -> None:
             )
             if job is None or job.status != "queued":
                 return
+            expected_content_version = job.expected_content_version
+            note_id = job.note_id
+            topic_id = job.topic_id
             job.status = "generating"
             job.stage = "Preparing topic context"
             job.progress = 5
@@ -265,6 +275,65 @@ async def run_note_generation_job(job_id: int, owner_id: str) -> None:
             db.commit()
 
         context = _load_context(job_id, owner_id)
+        settings = get_settings()
+        if settings.agent_ecosystem_enabled:
+            if not access_token:
+                raise ConflictError(
+                    "Agent ecosystem generation needs a fresh sign-in. Retry this topic generation."
+                )
+            _set_progress(job_id, owner_id, "Generating with the agent ecosystem", 15)
+            client = AgentEcosystemClient(
+                base_url=settings.agent_ecosystem_url,
+                service_token=settings.agent_ecosystem_service_token.get_secret_value(),
+                timeout_seconds=settings.agent_ecosystem_timeout_seconds,
+            )
+            try:
+                receipt = await client.generate_topic(
+                    note_id=note_id,
+                    topic_id=topic_id,
+                    access_token=access_token,
+                )
+            except Exception as exc:
+                raise ConflictError(
+                    "The agent ecosystem could not complete topic generation. You can retry this job."
+                ) from exc
+            expected_saved_version = (expected_content_version or 0) + 1
+            if receipt["saved"]["version"] != expected_saved_version:
+                raise ConflictError(
+                    "The topic version changed during ecosystem generation. Refresh before retrying."
+                )
+            with owner_session(owner_id) as db:
+                job = db.scalar(
+                    select(NoteGenerationJob).where(
+                        NoteGenerationJob.id == job_id,
+                        NoteGenerationJob.owner_id == owner_id,
+                    ).with_for_update()
+                )
+                topic = db.scalar(
+                    select(NoteTopic).where(
+                        NoteTopic.id == topic_id,
+                        NoteTopic.note_id == note_id,
+                    ).with_for_update()
+                )
+                if (
+                    job is None
+                    or topic is None
+                    or job.status != "generating"
+                    or topic.content_version != expected_saved_version
+                ):
+                    raise ConflictError(
+                        "The topic changed before the ecosystem job could be finalized."
+                    )
+                job.status = "completed"
+                job.stage = "completed"
+                job.progress = 100
+                job.error = None
+                job.updated_at = utcnow()
+                job.completed_at = utcnow()
+                _event(db, job, "completed", "completed", 100, "Topic content is ready.")
+                db.commit()
+            return
+
         generated, models = await generate_topic_content(
             context,
             report=lambda stage, percent: _set_progress(
@@ -399,9 +468,11 @@ def recover_interrupted_note_generation_jobs() -> int:
 _GENERATION_TASKS: set[asyncio.Task[None]] = set()
 
 
-def schedule_note_generation_job(job_id: int, owner_id: str) -> asyncio.Task[None]:
-    """Schedule a persisted job and keep a strong reference until it finishes."""
-    task = asyncio.create_task(run_note_generation_job(job_id, owner_id))
+def schedule_note_generation_job(
+    job_id: int, owner_id: str, access_token: str | None = None
+) -> asyncio.Task[None]:
+    """Schedule a persisted job; user tokens remain transient in process memory."""
+    task = asyncio.create_task(run_note_generation_job(job_id, owner_id, access_token))
     _GENERATION_TASKS.add(task)
     task.add_done_callback(_GENERATION_TASKS.discard)
     return task
