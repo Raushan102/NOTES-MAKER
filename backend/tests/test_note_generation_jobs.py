@@ -106,7 +106,7 @@ def test_private_note_topic_generation_saves_one_version_and_events(client, monk
     async def do_not_dispatch(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(note_generation, "run_note_generation_job", do_not_dispatch)
+    monkeypatch.setattr(note_generation, "schedule_note_generation_job", do_not_dispatch)
     note_id, topic_id = create_note_with_syllabus(client, monkeypatch)
 
     queued = client.post(
@@ -163,7 +163,7 @@ def test_generation_does_not_replace_existing_content_without_force(client, monk
     async def do_not_dispatch(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(note_generation, "run_note_generation_job", do_not_dispatch)
+    monkeypatch.setattr(note_generation, "schedule_note_generation_job", do_not_dispatch)
     note_id, topic_id = create_note_with_syllabus(client, monkeypatch)
 
     first = client.post(
@@ -190,7 +190,7 @@ def test_force_generation_creates_a_new_revision_without_erasing_old_ones(client
     async def do_not_dispatch(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(note_generation, "run_note_generation_job", do_not_dispatch)
+    monkeypatch.setattr(note_generation, "schedule_note_generation_job", do_not_dispatch)
     note_id, topic_id = create_note_with_syllabus(client, monkeypatch)
 
     first = client.post(
