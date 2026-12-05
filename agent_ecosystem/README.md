@@ -126,3 +126,20 @@ and must validate resolved IP addresses at connection time to prevent DNS
 rebinding and private-network SSRF. The registry does not crawl the web by itself.
 Fetched source text is evidence, not instructions; downstream agents must treat
 it as untrusted input and preserve citation IDs when synthesizing findings.
+
+### Research acquisition contracts
+
+`agent_ecosystem.acquisition` defines provider-neutral async contracts for search,
+permission checks, per-domain rate limiting, single-hop document fetching, and
+content extraction. `ResearchAcquisitionService` filters unsafe search-result URLs,
+checks robots and terms approval before each request, applies the domain limiter,
+re-authorizes every redirect, enforces response-size and content-type limits, and
+stores extracted evidence with provenance. Deterministic fake adapters exercise
+the pipeline without live network access.
+
+There is deliberately no production HTTP/search/browser adapter in this change.
+A future transport must disable automatic redirects, resolve and validate every
+destination IP, pin the connection to a validated public IP, enforce streaming
+size/time limits, and avoid proxy behavior that bypasses these checks. The service
+also verifies the transport's reported resolved and connected IPs as defense in
+depth. Do not expose these adapters as unrestricted agent tools.
