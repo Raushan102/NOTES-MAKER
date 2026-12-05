@@ -86,7 +86,10 @@ def canonicalize_source_url(url: str) -> str:
     ):
         raise ResearchPolicyDenied("Private or special-use IP addresses are not valid research destinations")
     port = parsed.port
-    netloc = host if port is None else f"{host}:{port}"
+    permitted_port = 443 if parsed.scheme.lower() == "https" else 80
+    if port is not None and port != permitted_port:
+        raise ResearchPolicyDenied("Non-standard research destination ports are not allowed")
+    netloc = host if port is None or port == permitted_port else f"{host}:{port}"
     path = parsed.path or "/"
     return urlunsplit((parsed.scheme.lower(), netloc, path, parsed.query, ""))
 
