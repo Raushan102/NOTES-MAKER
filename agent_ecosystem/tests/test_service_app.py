@@ -4,9 +4,18 @@ import pytest
 from agent_ecosystem.service_app import ServiceSettings, create_app
 
 
+class FakeProgressAPI:
+    def __init__(self):
+        self.progress = []
+
+    async def report_generation_progress(self, note_id, job_id, **kwargs):
+        self.progress.append((note_id, job_id, kwargs))
+
+
 class FakeBridge:
     def __init__(self):
         self.calls = []
+        self.api = FakeProgressAPI()
 
     async def generate_topic(self, **kwargs):
         self.calls.append(kwargs)
@@ -66,6 +75,11 @@ async def test_private_service_requires_service_and_user_tokens():
 
     assert response.status_code == 200
     assert callable(bridge.calls[0]["on_progress"])
+    await bridge.calls[0]["on_progress"]("Executing planned work packages", 35)
+    assert bridge.api.progress == [(
+        4, 88, {"stage": "Executing planned work packages", "progress": 35,
+                "service_token": "s" * 40}
+    )]
     assert bridge.calls == [{
         "note_id": 4,
         "topic_id": 9,
