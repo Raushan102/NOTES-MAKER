@@ -22,7 +22,7 @@ from app.services.note_generation_jobs import (
     resume_queued_note_generation_jobs,
 )
 from app.errors import AppError
-from app.routes import auth, chat, health, jobs, notes, syllabus, tests, topics, user_notes, note_hierarchy, note_generation
+from app.routes import auth, chat, health, jobs, notes, syllabus, tests, topics, user_notes, note_hierarchy, note_generation, note_quiz
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("app")
@@ -110,6 +110,7 @@ app.include_router(auth.router, prefix="/api")
 app.include_router(user_notes.router, prefix="/api")
 app.include_router(note_hierarchy.router, prefix="/api")
 app.include_router(note_generation.router, prefix="/api")
+app.include_router(note_quiz.router, prefix="/api")
 app.include_router(syllabus.router, prefix="/api")
 app.include_router(topics.router, prefix="/api")
 app.include_router(notes.router, prefix="/api")
