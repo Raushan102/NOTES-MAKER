@@ -430,9 +430,9 @@ def test_cors_headers_on_success_and_error(client) -> None:
     assert "access-control-allow-origin" not in other.headers
 
 
-def test_oversized_body_is_400(client) -> None:
+def test_oversized_body_is_413(client) -> None:
     response = client.post("/api/syllabus", content=b"x" * (300 * 1024), headers={"content-type": "application/json"})
-    assert response.status_code == 400
+    assert response.status_code == 413
     assert response.json()["code"] == "invalid_input"
 
 
