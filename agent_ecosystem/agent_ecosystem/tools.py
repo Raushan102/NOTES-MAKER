@@ -16,11 +16,13 @@ class ToolGrant:
     role_tools: frozenset[str]
     task_tools: frozenset[str]
     task_id: str | None = None
+    parent_task_id: str | None = None
 
 
 @dataclass(frozen=True)
 class ToolContext:
     task_id: str
+    parent_task_id: str | None = None
 
 
 class ToolExecutor:
@@ -49,7 +51,7 @@ class ToolExecutor:
         if len(parameters) >= 2:
             if not grant.task_id:
                 raise PermissionError("This tool requires trusted task context")
-            result = handler(arguments, ToolContext(task_id=grant.task_id))
+            result = handler(arguments, ToolContext(task_id=grant.task_id, parent_task_id=grant.parent_task_id))
         else:
             result = handler(arguments)
         if inspect.isawaitable(result):
