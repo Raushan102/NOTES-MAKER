@@ -46,6 +46,38 @@ class ResearchSearchResponse(BaseModel):
     provider_errors: dict[str, str]
 
 
+class ResearchEvidenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: str = Field(min_length=1, max_length=64)
+    citation_ids: list[str] = Field(min_length=1, max_length=3)
+
+    @field_validator("citation_ids")
+    @classmethod
+    def validate_citation_ids(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("Citation IDs must be unique")
+        if any(len(item) != 16 or any(ch not in "0123456789abcdef" for ch in item.lower()) for item in value):
+            raise ValueError("Citation ID is invalid")
+        return value
+
+
+class ResearchEvidenceItem(BaseModel):
+    citation_id: str
+    url: str
+    title: str
+    publisher: str
+    published_at: str | None
+    content: str
+    content_sha256: str
+    robots_status: str
+    terms_status: str
+    metadata: dict[str, str]
+
+
+class ResearchEvidenceResponse(BaseModel):
+    results: list[ResearchEvidenceItem]
+
+
 def create_research_search_router(
     catalog: SearchCatalog, *, service_token: str
 ) -> APIRouter:
@@ -88,35 +120,6 @@ def create_research_search_router(
             ],
             provider_errors=response.provider_errors,
         )
-
-    class ResearchEvidenceRequest(BaseModel):
-        model_config = ConfigDict(extra="forbid")
-        task_id: str = Field(min_length=1, max_length=64)
-        citation_ids: list[str] = Field(min_length=1, max_length=3)
-
-        @field_validator("citation_ids")
-        @classmethod
-        def validate_citation_ids(cls, value: list[str]) -> list[str]:
-            if len(set(value)) != len(value):
-                raise ValueError("Citation IDs must be unique")
-            if any(len(item) != 16 or any(ch not in "0123456789abcdef" for ch in item.lower()) for item in value):
-                raise ValueError("Citation ID is invalid")
-            return value
-
-    class ResearchEvidenceItem(BaseModel):
-        citation_id: str
-        url: str
-        title: str
-        publisher: str
-        published_at: str | None
-        content: str
-        content_sha256: str
-        robots_status: str
-        terms_status: str
-        metadata: dict[str, str]
-
-    class ResearchEvidenceResponse(BaseModel):
-        results: list[ResearchEvidenceItem]
 
     @router.post("/internal/research-evidence", response_model=ResearchEvidenceResponse)
     async def get_evidence(
