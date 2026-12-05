@@ -115,6 +115,7 @@ jobs:
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/010_note_practice_tests.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/011_note_remedial_quiz_attempts.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/012_force_private_note_rls.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/013_dost_mcp_edit_proposals.sql
           # Additive migrations are intentionally safe to repeat.
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/004_note_history_and_constraints.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/005_note_generation_jobs.sql
@@ -125,6 +126,7 @@ jobs:
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/010_note_practice_tests.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/011_note_remedial_quiz_attempts.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/012_force_private_note_rls.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/013_dost_mcp_edit_proposals.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
           DECLARE
@@ -143,7 +145,7 @@ jobs:
                 'note_generation_jobs', 'note_generation_events', 'note_quiz_attempts',
                 'note_topic_performance', 'note_topic_remedial_versions',
                 'note_chat_messages', 'note_practice_tests',
-                'note_remedial_quiz_attempts', 'note_topic_quiz_answer_keys'
+                'note_remedial_quiz_attempts', 'note_dost_edit_proposals', 'note_topic_quiz_answer_keys'
               ])
               AND NOT c.relforcerowsecurity;
             IF missing_tables IS NOT NULL THEN
