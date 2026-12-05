@@ -65,6 +65,7 @@ async def test_private_service_requires_service_and_user_tokens():
             )
 
     assert response.status_code == 200
+    assert callable(bridge.calls[0]["on_progress"])
     assert bridge.calls == [{
         "note_id": 4,
         "topic_id": 9,
@@ -87,7 +88,7 @@ async def test_private_service_rejects_wrong_service_token():
                     "Authorization": "Bearer user-jwt",
                     "X-Agent-Service-Token": "wrong",
                 },
-                json={"expected_content_version": 0},
+                json={"job_id": 1, "expected_content_version": 0},
             )
     assert response.status_code == 401
 
