@@ -18,6 +18,9 @@ from app.llm import prompts
 from app.llm.retry import call_structured
 from app.models import UserNote, utcnow
 from app.services.note_quiz_keys import split_quiz_content
+from app.tracers.base import TracerError
+from app.tracers.registry import get_tracer
+from app.schemas.lesson import TraceLesson
 from app.note_models import (
     NoteReadingEvent,
     NoteReadingProgress,
@@ -774,6 +777,22 @@ def get_note_topic_guided_lesson(
     if isinstance(raw_questions, list) and len(questions) != len(raw_questions):
         raise HTTPException(status_code=500, detail="The saved lesson quiz is invalid.")
 
+    trace_payload = None
+    tracer = get_tracer(_stable_key(topic.title))
+    if tracer is not None:
+        try:
+            _, trace_steps = tracer.run(**tracer.default_inputs)
+            trace_payload = TraceLesson.model_validate({
+                "title": tracer.title,
+                "code": tracer.code,
+                "steps": trace_steps,
+            }).model_dump(mode="json")
+        except (TracerError, ValueError) as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="The built-in algorithm lesson could not be prepared.",
+            ) from exc
+
     note_data = note.note_data if isinstance(note.note_data, dict) else {}
     metadata = note_data.get("metadata")
     metadata = metadata if isinstance(metadata, dict) else {}
@@ -791,6 +810,7 @@ def get_note_topic_guided_lesson(
             "title": notes.get("title") or topic.title,
             "steps": steps,
             "key_points": key_points,
+            "trace": trace_payload,
         },
         "questions": questions,
     }
