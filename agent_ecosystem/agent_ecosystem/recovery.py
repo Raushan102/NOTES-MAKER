@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import re
 from enum import StrEnum
 from typing import Any
 
@@ -50,6 +51,20 @@ class FailureReport:
             "preserved_artifacts": self.preserved_artifacts,
             "next_steps": self.next_steps,
         }
+
+
+def safe_error_message(error: BaseException) -> str:
+    """Redact common credential formats before diagnostics leave the provider adapter."""
+    message = str(error)
+    patterns = [
+        (r"(?i)(api[_ -]?key\\s*[:=]\\s*)[^\\s,;]+", r"\\1[REDACTED]"),
+        (r"(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]+", r"\\1[REDACTED]"),
+        (r"\\bsk-[A-Za-z0-9_-]{12,}\\b", "[REDACTED_KEY]"),
+        (r"\\bAIza[A-Za-z0-9_-]{20,}\\b", "[REDACTED_KEY]"),
+    ]
+    for pattern, replacement in patterns:
+        message = re.sub(pattern, replacement, message)
+    return message[:2000]
 
 
 def classify_failure(error: BaseException) -> FailureKind:
