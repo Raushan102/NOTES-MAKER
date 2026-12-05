@@ -120,3 +120,22 @@ verify this from inside the running worker with an explicit negative test
 The gateway bootstrap, gateway image, Chromium worker image, worker API, and
 network topology template are now included. Platform firewall policy remains
 environment-specific and must be installed and tested before enabling browser rendering.
+
+
+## Agent-to-browser tool integration
+
+The agent service registers `research.browser_render` only when both
+`BROWSER_WORKER_URL` and `BROWSER_WORKER_TOKEN` are configured. The browser
+worker token is separate from the gateway token and NOTES-MAKER service token.
+When configured, the trusted worker role advertises this tool; a generation task
+receives the task-level grant from the trusted NOTES-MAKER bridge. The model
+cannot grant itself access. A tool invocation must pass both role-level and
+task-level authorization, and is bounded by the agent's maximum tool-call count
+and response-size limits.
+
+Leave both settings unset to disable the capability. Do not expose the worker
+API publicly. The tool accepts only a URL argument; the worker and gateway
+continue to enforce URL validation, domain allow-lists, robots/terms checks,
+DNS-pinned transport, and network isolation. Tool output includes the source URL
+and a stable citation identifier, but the current browser-render tool does not
+replace the separate acquisition/evidence registry workflow.
