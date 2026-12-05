@@ -118,6 +118,7 @@ class MasterOrchestrator:
                     not task.retry_safe
                     or kind not in self._TRANSIENT_FAILURES
                     or attempt_number >= self.max_retries
+                    or not self._replacement_roles(task, current_role)
                 ):
                     task.status = TaskStatus.FAILED
                     self._checkpoint(task)
@@ -130,9 +131,9 @@ class MasterOrchestrator:
                     name for name in self._replacement_roles(task, current_role)
                     if name not in tried_roles
                 ]
-                # Prefer another compatible registered worker. If none exists,
-                # retry the same trusted role (still under the task's retry-safe flag).
-                current_role = replacements[0] if replacements else current_role
+                # Reassignment is only useful when a distinct compatible role
+                # exists. Do not repeat the same worker merely to consume retries.
+                current_role = replacements[0]
 
         task.status = TaskStatus.FAILED
         raise RuntimeError("Worker recovery exhausted without a result")
