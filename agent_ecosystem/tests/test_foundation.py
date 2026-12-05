@@ -3,7 +3,9 @@ from pathlib import Path
 import pytest
 
 from agent_ecosystem.agents import AgentRegistry, AgentRole
-from agent_ecosystem.models import ModelConfigurationError, ModelRegistry, ModelRequest, ModelRouter
+from agent_ecosystem.models import (
+    ModelConfigurationError, ModelRegistry, ModelRequest, ModelRouter, ModelRoutingError
+)
 from agent_ecosystem.orchestrator import MasterOrchestrator, WorkerAssignment
 from agent_ecosystem.policy import PolicyDenied, ToolDefinition, ToolRegistry
 from agent_ecosystem.recovery import FailureKind, classify_failure
@@ -17,27 +19,55 @@ CONFIG = Path(__file__).parents[1] / "config" / "models.example.toml"
 async def test_model_is_selected_from_configuration_not_agent_code():
     registry = ModelRegistry.from_toml(CONFIG)
     provider = FakeProvider("selected from config")
-    router = ModelRouter(registry, {"fake": provider})
+    router = ModelRouter(registry, {"fake": provider, "backup": provider})
     result = await router.generate(ModelRequest(role="planner", messages=[{"role": "user", "content": "plan"}]))
     assert result.content == "selected from config"
     assert provider.calls[0][0] == registry.models["demo_reasoning"].model_id
+    assert result.metadata["model_key"] == "demo_reasoning"
 
 
 @pytest.mark.asyncio
 async def test_router_rejects_missing_capability():
     registry = ModelRegistry.from_toml(CONFIG)
-    router = ModelRouter(registry, {"fake": FakeProvider()})
+    router = ModelRouter(registry, {"fake": FakeProvider(), "backup": FakeProvider()})
     with pytest.raises(ModelConfigurationError):
         router.resolve(ModelRequest(role="planner", messages=[], required_capabilities=frozenset({"vision"})))
 
 
 @pytest.mark.asyncio
-async def test_router_falls_back_when_preferred_provider_is_unavailable():
+async def test_router_uses_configured_fallback_after_provider_outage():
     registry = ModelRegistry.from_toml(CONFIG)
-    # Marking the configured provider unavailable must fail closed rather than invent a model.
-    router = ModelRouter(registry, {"fake": FakeProvider()}, unavailable_providers={"fake"})
-    with pytest.raises(ModelConfigurationError):
-        router.resolve(ModelRequest(role="general", messages=[]))
+    primary = FakeProvider(error=RuntimeError("503 provider unavailable"))
+    backup = FakeProvider("backup response")
+    router = ModelRouter(registry, {"fake": primary, "backup": backup})
+    result = await router.generate(ModelRequest(role="general", messages=[]))
+    assert result.content == "backup response"
+    assert result.provider == "backup"
+    assert result.metadata["fallback_used"] is True
+    assert len(primary.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_router_does_not_retry_same_provider_after_invalid_credentials():
+    registry = ModelRegistry.from_toml(CONFIG)
+    primary = FakeProvider(error=RuntimeError("401 invalid API key"))
+    backup = FakeProvider("backup response")
+    router = ModelRouter(registry, {"fake": primary, "backup": backup})
+    result = await router.generate(ModelRequest(role="general", messages=[]))
+    assert result.provider == "backup"
+    assert len(primary.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_router_returns_attempt_history_when_all_models_fail():
+    registry = ModelRegistry.from_toml(CONFIG)
+    router = ModelRouter(
+        registry,
+        {"fake": FakeProvider(error=TimeoutError("timed out")), "backup": FakeProvider(error=TimeoutError("timed out"))},
+    )
+    with pytest.raises(ModelRoutingError) as caught:
+        await router.generate(ModelRequest(role="general", messages=[]))
+    assert len(caught.value.attempts) == 2
 
 
 def test_policy_blocks_application_source_mutation_tools():
