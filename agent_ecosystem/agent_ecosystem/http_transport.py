@@ -44,6 +44,7 @@ class PublicIPResolver:
 
     def __init__(self, lookup: GetAddrInfo | None = None) -> None:
         self._lookup = lookup
+        self.last_resolved_ips: tuple[str, ...] = ()
 
     async def resolve(
         self, host: str, port: int = 0, family: int = socket.AF_UNSPEC
@@ -64,6 +65,7 @@ class PublicIPResolver:
             proto=socket.IPPROTO_TCP,
         )
         addresses = _validated_addresses(records)
+        self.last_resolved_ips = addresses
         results: list[dict[str, object]] = []
         for address in addresses:
             parsed = ipaddress.ip_address(address)
@@ -123,8 +125,9 @@ class AiohttpPinnedFetcher:
             sock_connect=timeout_seconds,
             sock_read=timeout_seconds,
         )
+        resolver = PublicIPResolver()
         connector = aiohttp.TCPConnector(
-            resolver=PublicIPResolver(),
+            resolver=resolver,
             use_dns_cache=False,
             force_close=True,
             limit=1,
@@ -181,7 +184,7 @@ class AiohttpPinnedFetcher:
                     content_type=response.headers.get("Content-Type", ""),
                     body=bytes(body),
                     redirect_location=location,
-                    resolved_ips=(connected_ip,),
+                    resolved_ips=resolver.last_resolved_ips,
                     connected_ip=connected_ip,
                     headers=headers,
                 )
