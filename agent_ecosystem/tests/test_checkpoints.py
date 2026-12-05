@@ -263,3 +263,54 @@ async def test_resume_parent_returns_report_when_another_runtime_holds_lease(tmp
 
     assert report.summary == "Parent task is already being resumed by another runtime"
     assert store.release_resume_lease(parent.task_id, token) is True
+
+
+def test_resume_lease_renewal_is_owner_scoped_and_extends_expiry(tmp_path, monkeypatch):
+    import agent_ecosystem.checkpoints as checkpoints
+
+    clock = [1000.0]
+    monkeypatch.setattr(checkpoints.time, "time", lambda: clock[0])
+    store = SQLiteCheckpointStore(tmp_path / "tasks.sqlite3")
+    token = store.acquire_resume_lease("parent-renew", lease_seconds=5)
+
+    assert token is not None
+    clock[0] = 1004.0
+    assert store.renew_resume_lease("parent-renew", "wrong-token", lease_seconds=5) is False
+    assert store.renew_resume_lease("parent-renew", token, lease_seconds=5) is True
+    clock[0] = 1008.0
+    assert store.acquire_resume_lease("parent-renew", lease_seconds=5) is None
+    assert store.release_resume_lease("parent-renew", token) is True
+
+
+@pytest.mark.asyncio
+async def test_resume_heartbeat_keeps_long_running_lease_alive(tmp_path):
+    import asyncio
+
+    store = SQLiteCheckpointStore(tmp_path / "tasks.sqlite3")
+    agents = AgentRegistry()
+    calls = []
+
+    async def worker(task):
+        calls.append(task.task_id)
+        await asyncio.sleep(1.25)
+        return {"ok": True}
+
+    agents.register(AgentRole("worker", "worker", frozenset({"text"}), frozenset(), worker))
+    parent = Task("parent task", {}, status=TaskStatus.RUNNING)
+    child = Task(
+        "long child", {}, parent_task_id=parent.task_id, assigned_role="worker",
+        retry_safe=True, status=TaskStatus.QUEUED,
+    )
+    parent.output = {"plan_summary": "one child", "subtask_ids": [child.task_id]}
+    store.save(parent)
+    store.save(child)
+    orchestrator = MasterOrchestrator(
+        agents, checkpoint_store=store, resume_lease_seconds=1,
+        resume_heartbeat_seconds=0.2,
+    )
+
+    result = await orchestrator.resume_task(parent.task_id)
+
+    assert result == [{"ok": True}]
+    assert calls == [child.task_id]
+    assert store.acquire_resume_lease(parent.task_id, lease_seconds=1) is not None
