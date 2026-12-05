@@ -598,10 +598,11 @@ migration files in order in **Supabase Dashboard → SQL Editor**:
 4. `backend/migrations/004_note_history_and_constraints.sql`
 5. `backend/migrations/005_note_generation_jobs.sql`
 6. `backend/migrations/006_note_quiz_attempts.sql`
+7. `backend/migrations/007_note_topic_performance_and_remedial.sql`
 
 These migrations create and secure the private-note tables, associate each
 content revision with the syllabus version under which it was created, harden
-hierarchy constraints, owner-scoped generation jobs and progress events, and server-graded quiz attempts.
+hierarchy constraints, owner-scoped generation jobs and progress events, server-graded quiz attempts, revision-specific performance, and remedial content.
 PostgreSQL startup does not create those tables automatically; it checks that
 migration level 6 has been recorded and fails closed if the required schema is missing. For
 PostgreSQL requests, the backend switches to the `authenticated` role and sets
@@ -643,7 +644,7 @@ Start the API:
 uvicorn app.main:app --reload
 ```
 
-For Supabase PostgreSQL, run migrations 001, 002, 003, 004, 005 and 006 in order in the SQL
+For Supabase PostgreSQL, run migrations 001, 002, 003, 004, 005, 006 and 007 in order in the SQL
 Editor before starting this backend version. PostgreSQL startup creates only
 legacy demo tables; private-note tables are migration-managed and startup
 refuses to run if the migration marker is missing. Keep the API running while
@@ -787,6 +788,17 @@ Example:
   "idempotency_key": "e8c4b9c1-1a27-4d51-a0b0-8dd63cda0e7a"
 }
 ```
+
+
+### Topic performance and remedial learning
+
+- `GET /api/notes/{note_id}/performance` returns learning metrics for every topic and content revision in the note.
+- `GET /api/notes/{note_id}/topics/{topic_id}/performance` returns the selected topic's revision history; add `?content_version=2` to filter one revision.
+- Performance is kept separate for each content revision, so a newly generated quiz does not mix its results with an older quiz. Scores use the latest ten answers with the same recency weighting as the original learning rules. A topic is marked weak after at least three answers below the configured threshold, and mastered after at least five answers above the configured threshold.
+- `POST /api/notes/{note_id}/topics/{topic_id}/remedial/generate?content_version=1` generates focused remedial material only when that exact revision is marked weak. The generation uses the student's actual incorrect answers and saved subject/language instructions, then independently checks the two follow-up questions and reviews the material.
+- `GET /api/notes/{note_id}/topics/{topic_id}/remedial?content_version=1` retrieves the latest remedial revision for that topic content version.
+
+Remedial notes are stored separately from the approved topic notes and quiz. Regenerating them creates another remedial revision; it never overwrites the original study material. The follow-up questions are returned without their answer keys.
 
 ### Reading progress
 
