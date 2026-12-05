@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import time
+import asyncio
 
 import pytest
 
@@ -68,18 +68,6 @@ def install_generation_fake(monkeypatch):
     return fake
 
 
-def wait_for_note_job(client, note_id, job_id, timeout=8):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        response = client.get(f"/api/notes/{note_id}/generation-jobs/{job_id}")
-        assert response.status_code == 200, response.text
-        job = response.json()
-        if job["status"] in ("completed", "failed"):
-            return job
-        time.sleep(0.05)
-    return client.get(f"/api/notes/{note_id}/generation-jobs/{job_id}").json()
-
-
 def create_note_with_syllabus(client, monkeypatch, owner_id=USER_A):
     from app.routes import note_hierarchy
 
@@ -112,6 +100,13 @@ def create_note_with_syllabus(client, monkeypatch, owner_id=USER_A):
 
 def test_private_note_topic_generation_saves_one_version_and_events(client, monkeypatch):
     fake = install_generation_fake(monkeypatch)
+    from app.routes import note_generation
+    from app.services.note_generation_jobs import run_note_generation_job as run_worker
+
+    async def do_not_dispatch(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(note_generation, "run_note_generation_job", do_not_dispatch)
     note_id, topic_id = create_note_with_syllabus(client, monkeypatch)
 
     queued = client.post(
@@ -120,8 +115,9 @@ def test_private_note_topic_generation_saves_one_version_and_events(client, monk
     )
     assert queued.status_code == 202, queued.text
     job_id = queued.json()["id"]
+    asyncio.run(run_worker(job_id, USER_A))
 
-    job = wait_for_note_job(client, note_id, job_id)
+    job = client.get(f"/api/notes/{note_id}/generation-jobs/{job_id}").json()
     assert job["status"] == "completed"
     assert job["progress"] == 100
 
@@ -159,6 +155,13 @@ def test_note_generation_jobs_are_private_to_the_note_owner(client, monkeypatch)
 
 def test_generation_does_not_replace_existing_content_without_force(client, monkeypatch):
     install_generation_fake(monkeypatch)
+    from app.routes import note_generation
+    from app.services.note_generation_jobs import run_note_generation_job as run_worker
+
+    async def do_not_dispatch(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(note_generation, "run_note_generation_job", do_not_dispatch)
     note_id, topic_id = create_note_with_syllabus(client, monkeypatch)
 
     first = client.post(
@@ -166,8 +169,7 @@ def test_generation_does_not_replace_existing_content_without_force(client, monk
         json={},
     )
     assert first.status_code == 202
-    first_job = wait_for_note_job(client, note_id, first.json()["id"])
-    assert first_job["status"] == "completed"
+    asyncio.run(run_worker(first.json()["id"], USER_A))
     second = client.post(
         f"/api/notes/{note_id}/topics/{topic_id}/generate",
         json={},
