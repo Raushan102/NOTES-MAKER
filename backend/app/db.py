@@ -73,7 +73,7 @@ def init_db() -> None:
     if engine.dialect.name == "sqlite":
         # Local development and isolated tests use SQLAlchemy to create the
         # complete schema in a disposable/local database.
-        Base.metadata.create_all(bind=engine)
+        Base.metadata.create_all(bind=engine.execution_options(schema_translate_map={"private": None}))
     else:
         # Supabase/PostgreSQL schema changes are migration-owned. Keep the
         # legacy application tables available, but never let startup silently
@@ -106,6 +106,12 @@ def init_db() -> None:
         required_tables = migration_owned_tables
         existing_tables = set(inspect(engine).get_table_names(schema="public"))
         missing_tables = sorted(required_tables - existing_tables)
+        existing_private_tables = set(inspect(engine).get_table_names(schema="private"))
+        if "note_topic_quiz_answer_keys" not in existing_private_tables:
+            raise RuntimeError(
+                "The Supabase private schema is missing note_topic_quiz_answer_keys. "
+                "Apply migration 009_private_note_quiz_answer_keys.sql."
+            )
         if missing_tables:
             names = ", ".join(missing_tables)
             raise RuntimeError(
@@ -117,10 +123,10 @@ def init_db() -> None:
             migration_version = connection.execute(
                 text("SELECT COALESCE(MAX(version), 0) FROM public.note_schema_migrations")
             ).scalar_one()
-        if migration_version < 8:
+        if migration_version < 9:
             raise RuntimeError(
                 "The Supabase structured-notes schema is outdated. "
-                "Apply migrations 001 through 008 before starting this backend version."
+                "Apply migrations 001 through 009 before starting this backend version."
             )
 
     add_missing_columns(engine)
