@@ -23,11 +23,10 @@ from app.note_models import (
     NoteTopicPlacement,
 )
 from app.schemas.note_generation import NoteGenerationJobOut, NoteGenerationRequest
-from app.services.note_generation_jobs import owner_session, run_note_generation_job
+from app.services.note_generation_jobs import owner_session, schedule_note_generation_job
 from app.sse import SSE_HEADERS, sse
 
 router = APIRouter(prefix="/notes", tags=["private note generation"])
-_GENERATION_TASKS: set[asyncio.Task] = set()
 
 
 def _owned_note(db: Session, note_id: int, owner_id: str) -> UserNote:
@@ -146,9 +145,7 @@ async def generate_note_topic(
             detail="A generation job is already active for this topic. Check its status before retrying.",
         ) from exc
 
-    task = asyncio.create_task(run_note_generation_job(job.id, user["id"]))
-    _GENERATION_TASKS.add(task)
-    task.add_done_callback(_GENERATION_TASKS.discard)
+    schedule_note_generation_job(job.id, user["id"])
     # Yield once so the durable worker can claim the queued row before the
     # request returns; the remaining work continues in the server event loop.
     await asyncio.sleep(0)
