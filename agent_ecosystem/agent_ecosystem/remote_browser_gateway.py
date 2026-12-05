@@ -96,7 +96,7 @@ class RemoteBrowserNetworkGateway:
         *,
         service_token: str,
         timeout_seconds: float = 35.0,
-        max_response_bytes: int = 3_200_000,
+        max_response_bytes: int = 4_300_000,
         client: Any = None,
     ) -> None:
         parsed = urlsplit(base_url)
@@ -146,7 +146,7 @@ class RemoteBrowserNetworkGateway:
             raise ValueError("Browser gateway response exceeds worker limit")
         data = response.json()
         body = base64.b64decode(data["body_base64"], validate=True)
-        if len(body) > self.max_response_bytes:
+        if len(body) > 3_200_000:
             raise ValueError("Decoded browser resource exceeds worker limit")
         self._bytes += len(body)
         return FetchedDocument(
