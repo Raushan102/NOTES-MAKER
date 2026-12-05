@@ -810,9 +810,10 @@ Example:
 - `GET /api/notes/{note_id}/performance` returns learning metrics for every topic and content revision in the note.
 - `GET /api/notes/{note_id}/topics/{topic_id}/performance` returns the selected topic's revision history; add `?content_version=2` to filter one revision.
 - Performance is kept separate for each content revision, so a newly generated quiz does not mix its results with an older quiz. Scores use the latest ten answers with the same recency weighting as the original learning rules. A topic is marked weak after at least three answers below the configured threshold, and mastered after at least five answers above the configured threshold.
-- `POST /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/submit` — server-grade the remedial quiz for that exact remedial revision. Explanations and correct answers are returned only after submission. An optional idempotency key makes retries safe.
-- `GET /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/attempts` — list the authenticated owner's attempts for this exact source-content and remedial revision.
+- `POST /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/submit` — server-grade the remedial quiz for the current topic content revision. Explanations and correct answers are returned only after submission. An optional idempotency key makes retries safe.
+- `GET /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/attempts` — list the authenticated owner's attempts for that exact remedial revision.
 - `GET /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/attempts/{attempt_id}` — retrieve one of the authenticated owner's submitted remedial attempts.
+- Add `?content_version=1` to any of these three routes to select a historical topic-content revision. Without it, the route uses the topic's current content revision, so remedial version numbers from different source revisions cannot be confused.
 - `POST /api/notes/{note_id}/topics/{topic_id}/remedial/generate?content_version=1` generates focused remedial material only when that exact revision is marked weak. The generation uses the student's actual incorrect answers and saved subject/language instructions, then independently checks the two follow-up questions and reviews the material.
 - `GET /api/notes/{note_id}/topics/{topic_id}/remedial?content_version=1` retrieves the latest remedial revision for that topic content version.
 
