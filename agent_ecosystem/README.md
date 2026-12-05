@@ -126,6 +126,8 @@ the separate research evidence registry or provide automatic source search.
 
 The application adapter must call NOTES-MAKER's authenticated API/domain layer and return structured artifacts. It must not connect directly to the application database or bypass ownership, validation, or RLS rules. See `agent_ecosystem/integrations/notes_maker_contract.md`.
 
+The complete build-to-test procedure, including local setup, real-provider opt-in, private service wiring, evidence checks, browser isolation, and end-to-end acceptance criteria, is documented in [TESTING.md](TESTING.md).
+
 Testing is split into:
 - backend/API tests with no live agent dependency;
 - ecosystem tests with deterministic fake providers;
