@@ -194,7 +194,11 @@ def _mark_failed(job_id: int, owner_id: str, exc: Exception) -> None:
                 NoteTopic.note_id == job.note_id,
             ).with_for_update()
         )
-        if topic is not None and topic.content_version == job.expected_content_version:
+        if (
+            topic is not None
+            and topic.content_version == job.expected_content_version
+            and topic.generation_status in ("queued", "generating")
+        ):
             topic.generation_status = "needs_update" if topic.content_version else "failed"
             topic.generation_error = message
             topic.updated_at = utcnow()
