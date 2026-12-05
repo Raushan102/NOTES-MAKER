@@ -75,6 +75,13 @@ class MasterOrchestrator:
             role = self.agents.get(current_role)
             if not self._supports(role, task):
                 task.status = TaskStatus.FAILED
+                task.errors.append({
+                    "component": current_role,
+                    "kind": FailureKind.PERMISSION_DENIED.value,
+                    "message": "Assigned role lacks required capabilities or task tool grants",
+                    "recovery_action": self._suggest_recovery(FailureKind.PERMISSION_DENIED),
+                })
+                self._checkpoint(task)
                 raise PermissionError(
                     f"Role '{role.name}' lacks required capabilities or task tool grants"
                 )
