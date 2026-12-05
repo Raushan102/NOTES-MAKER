@@ -211,3 +211,25 @@ The bridge is an integration primitive, not yet a replacement for NOTES-MAKER's 
 Install `python -m pip install -e ".[research-browser]"` and then `python -m playwright install chromium`. `PlaywrightBrowserRenderer` renders a page while routing every HTTP(S) request through `BrowserNetworkGateway`, which reuses the research domain allow/block policy, robots and terms checks, per-domain rate limiter, pinned single-hop fetcher, redirect-depth checks, and request/byte budgets. It blocks non-HTTP(S) requests, non-GET/HEAD methods, downloads, service workers, and WebSockets. JavaScript is disabled by default; enabling it requires a Playwright version with WebSocket interception.
 
 **Deployment requirement:** run Chromium in a dedicated sandbox/container with OS-level outbound network denied. The renderer's request interception is an application-layer control, not a substitute for a network egress firewall. Do not run untrusted pages in the main NOTES-MAKER API process. The renderer returns extracted visible text and page metadata; it does not yet perform authenticated website interactions, form submissions, or downloads.
+
+
+### Bootstrap the master/worker runtime
+
+The `build_default_agent_runtime` helper creates trusted general-purpose worker and master-synthesis roles, a dynamic planner, and a bounded orchestrator. It accepts the configured `ModelRouter`, worker/subtask limits, optional checkpoint storage, trusted specialist roles, and logical planner/worker/master model-role names. The master synthesis step runs after worker completion and must return a JSON object matching the task's output contract.
+
+```python
+from agent_ecosystem.models import ModelRegistry, ModelRouter
+from agent_ecosystem.provider_factory import build_langchain_providers
+from agent_ecosystem.runtime import build_default_agent_runtime
+
+registry = ModelRegistry.from_toml("config/models.toml")
+router = ModelRouter(registry, build_langchain_providers(registry))
+runtime = build_default_agent_runtime(
+    model_router=router,
+    max_workers=4,
+    max_subtasks=7,
+)
+# Use runtime.run(task) as the task_runner passed to NotesMakerGenerationBridge.
+```
+
+The example TOML now includes a separate `master` logical model role. The vendor/model IDs remain in trusted configuration; changing them does not require editing agent code.
