@@ -1,24 +1,26 @@
-"""Optional LangGraph entry point for the trusted Master Orchestrator.
+"""Explicit LangGraph plan, dispatch, verify, and recovery workflow.
 
-The core package remains usable without LangGraph. The adapter deliberately
-passes JSON-compatible state through LangGraph; worker code and permissions
-remain owned by the registered-agent runtime.
+LangGraph owns workflow transitions; the trusted orchestrator remains the only
+component allowed to invoke registered handlers and enforce worker/tool policy.
 """
 from __future__ import annotations
 
 import json
 from typing import Any, TypedDict
 
-from .orchestrator import MasterOrchestrator
+from .orchestrator import MasterOrchestrator, WorkerAssignment
 from .planning import DynamicPlanner
-from .recovery import FailureReport
+from .recovery import FailureAttempt, FailureKind, FailureReport, classify_failure, safe_error_message
 from .tasks import Task, TaskStatus
 
 
 class OrchestrationState(TypedDict, total=False):
     task: dict[str, Any]
-    result: Any
+    plan_summary: str
+    assignments: list[dict[str, Any]]
+    results: list[Any] | None
     failure: dict[str, Any] | None
+    verified: bool
 
 
 def _task_from_payload(payload: dict[str, Any]) -> Task:
@@ -49,8 +51,6 @@ def _task_payload(task: Task) -> dict[str, Any]:
         "output": task.output,
         "errors": task.errors,
     }
-    # LangGraph checkpointers need serializable state. Fail clearly rather than
-    # silently dropping artifacts or persisting an opaque Python object.
     try:
         json.dumps(payload, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError) as exc:
@@ -58,12 +58,16 @@ def _task_payload(task: Task) -> dict[str, Any]:
     return payload
 
 
+def _failure_payload(report: FailureReport) -> dict[str, Any]:
+    return report.to_dict()
+
+
 def build_langgraph_app(
     orchestrator: MasterOrchestrator,
     planner: DynamicPlanner,
     checkpointer: Any = None,
 ) -> Any:
-    """Build a LangGraph app; pass a durable LangGraph checkpointer in production."""
+    """Build a graph with separate planning, dispatch, verification and recovery nodes."""
     try:
         from langgraph.graph import END, START, StateGraph
     except ImportError as exc:
@@ -71,28 +75,152 @@ def build_langgraph_app(
             "LangGraph is optional. Install the 'langgraph' extra to use this adapter."
         ) from exc
 
-    async def run_orchestration(state: OrchestrationState) -> OrchestrationState:
+    async def plan_node(state: OrchestrationState) -> OrchestrationState:
         task = _task_from_payload(state["task"])
-        outcome = await orchestrator.execute_task(task, planner)
-        if isinstance(outcome, FailureReport):
+        task.status = TaskStatus.RUNNING
+        orchestrator._checkpoint(task)
+        try:
+            plan = await planner.plan(task)
+            assignments = [
+                {"role": role, "task": _task_payload(subtask)}
+                for role, subtask in plan.to_tasks(task)
+            ]
+            task.output = {
+                "plan_summary": plan.summary,
+                "subtask_ids": [item["task"]["task_id"] for item in assignments],
+            }
+            orchestrator._checkpoint(task)
+            # Persist children before any handler can run.
+            for item in assignments:
+                orchestrator._checkpoint(_task_from_payload(item["task"]))
             return {
                 "task": _task_payload(task),
-                "failure": outcome.to_dict(),
-                "result": None,
+                "plan_summary": plan.summary,
+                "assignments": assignments,
+                "results": None,
+                "failure": None,
+                "verified": False,
             }
-        return {
-            "task": _task_payload(task),
-            "failure": None,
-            "result": outcome,
+        except Exception as exc:
+            kind = classify_failure(exc)
+            task.status = TaskStatus.FAILED
+            message = safe_error_message(exc)
+            task.errors.append({
+                "component": "planner",
+                "kind": kind.value,
+                "message": message,
+                "recovery_action": orchestrator._suggest_recovery(kind),
+            })
+            orchestrator._checkpoint(task)
+            report = FailureReport(
+                task_id=task.task_id,
+                summary="Task planning failed",
+                attempts=[FailureAttempt(
+                    component="planner",
+                    kind=kind,
+                    message=message,
+                    recovery_action=orchestrator._suggest_recovery(kind),
+                    recoverable=False,
+                )],
+                next_steps=["Review the planner diagnostic and correct the plan/provider configuration before resubmitting."],
+            )
+            return {"task": _task_payload(task), "failure": _failure_payload(report), "results": None}
+
+    async def dispatch_node(state: OrchestrationState) -> OrchestrationState:
+        task = _task_from_payload(state["task"])
+        assignments = [
+            WorkerAssignment(item["role"], _task_from_payload(item["task"]))
+            for item in state.get("assignments", [])
+        ]
+        outcome = await orchestrator.execute(assignments)
+        if isinstance(outcome, FailureReport):
+            task.status = TaskStatus.FAILED
+            task.errors.extend({
+                "component": attempt.component,
+                "kind": attempt.kind.value,
+                "message": attempt.message,
+                "recovery_action": attempt.recovery_action,
+            } for attempt in outcome.attempts)
+            orchestrator._checkpoint(task)
+            return {
+                "task": _task_payload(task),
+                "results": None,
+                "failure": _failure_payload(outcome),
+            }
+        return {"task": _task_payload(task), "results": outcome, "failure": None}
+
+    async def verify_node(state: OrchestrationState) -> OrchestrationState:
+        task = _task_from_payload(state["task"])
+        assignments = state.get("assignments", [])
+        results = state.get("results")
+        if results is None or len(results) != len(assignments):
+            kind = FailureKind.INVALID_OUTPUT
+            message = "Dispatch result count does not match the planned assignment count"
+            task.status = TaskStatus.FAILED
+            task.errors.append({
+                "component": "verifier",
+                "kind": kind.value,
+                "message": message,
+                "recovery_action": "reconcile child task checkpoints before retrying",
+            })
+            orchestrator._checkpoint(task)
+            report = FailureReport(
+                task_id=task.task_id,
+                summary="Task verification failed",
+                attempts=[FailureAttempt(
+                    component="verifier", kind=kind, message=message,
+                    recovery_action="reconcile child task checkpoints before retrying",
+                    recoverable=False,
+                )],
+                next_steps=["Inspect child checkpoints; do not blindly replay work that may have side effects."],
+            )
+            return {"task": _task_payload(task), "failure": _failure_payload(report), "verified": False}
+
+        task.output = {
+            "plan_summary": state.get("plan_summary", task.goal),
+            "subtask_ids": [item["task"]["task_id"] for item in assignments],
+            "results": results,
         }
+        task.status = TaskStatus.COMPLETED
+        orchestrator._checkpoint(task)
+        return {"task": _task_payload(task), "verified": True}
+
+    async def recovery_node(state: OrchestrationState) -> OrchestrationState:
+        # Worker-level bounded recovery has already been attempted by the trusted
+        # orchestrator. This node preserves its report and never edits host code.
+        task = _task_from_payload(state["task"])
+        task.status = TaskStatus.FAILED
+        orchestrator._checkpoint(task)
+        return {"task": _task_payload(task), "verified": False}
 
     graph = StateGraph(OrchestrationState)
-    graph.add_node("trusted_master_orchestrator", run_orchestration)
-    graph.add_edge(START, "trusted_master_orchestrator")
-    graph.add_edge("trusted_master_orchestrator", END)
+    graph.add_node("plan", plan_node)
+    graph.add_node("dispatch", dispatch_node)
+    graph.add_node("verify", verify_node)
+    graph.add_node("recover", recovery_node)
+    graph.add_edge(START, "plan")
+    graph.add_conditional_edges(
+        "plan",
+        lambda state: "recover" if state.get("failure") else "dispatch",
+        {"dispatch": "dispatch", "recover": "recover"},
+    )
+    graph.add_conditional_edges(
+        "dispatch",
+        lambda state: "recover" if state.get("failure") else "verify",
+        {"verify": "verify", "recover": "recover"},
+    )
+    graph.add_edge("verify", END)
+    graph.add_edge("recover", END)
     return graph.compile(checkpointer=checkpointer)
 
 
 def initial_graph_state(task: Task) -> OrchestrationState:
     """Create a JSON-safe graph input from a validated task contract."""
-    return {"task": _task_payload(task), "result": None, "failure": None}
+    return {
+        "task": _task_payload(task),
+        "plan_summary": "",
+        "assignments": [],
+        "results": None,
+        "failure": None,
+        "verified": False,
+    }
