@@ -17,7 +17,7 @@ def valid_content():
                     "visuals": [{
                         "type": "reference_image",
                         "citation_id": "0123456789abcdef",
-                        "url": "https://images.example.org/dda.png",
+                        "url": "https://upload.wikimedia.org/wikipedia/commons/a/a1/dda.png",
                         "source_url": "https://commons.wikimedia.org/wiki/File:DDA.png",
                         "source_title": "DDA example",
                         "alt_text": "A line drawn across a pixel grid",

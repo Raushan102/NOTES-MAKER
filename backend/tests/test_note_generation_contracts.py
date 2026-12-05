@@ -43,7 +43,7 @@ def test_note_sections_accept_attributed_reference_images():
         visuals=[{
             "type": "reference_image",
             "citation_id": "0123456789abcdef",
-            "url": "https://images.example.org/dda-algorithm.png",
+            "url": "https://upload.wikimedia.org/wikipedia/commons/a/a1/dda.png",
             "source_url": "https://commons.wikimedia.org/wiki/File:DDA.png",
             "source_title": "DDA line drawing example",
             "alt_text": "A line drawn across a pixel grid",
@@ -107,7 +107,7 @@ def test_reference_image_urls_must_use_https():
             visuals=[{
                 "type": "reference_image",
                 "url": "http://images.example.org/dda.png",
-                "source_url": "https://example.org/source",
+                "source_url": "https://commons.wikimedia.org/wiki/File:DDA.png",
                 "source_title": "DDA image",
                 "alt_text": "A line drawn across a pixel grid",
                 "license": "CC BY 4.0",
@@ -122,8 +122,9 @@ def test_reference_images_reject_private_network_hosts():
             body="This section must not reference private network image hosts.",
             visuals=[{
                 "type": "reference_image",
+                "citation_id": "0123456789abcdef",
                 "url": "https://127.0.0.1/private.png",
-                "source_url": "https://example.org/source",
+                "source_url": "https://commons.wikimedia.org/wiki/File:DDA.png",
                 "source_title": "Private image",
                 "alt_text": "An image hosted on a private address",
                 "license": "CC BY 4.0",
