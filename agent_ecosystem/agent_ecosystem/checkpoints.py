@@ -35,35 +35,7 @@ class CheckpointStore(Protocol):
     def save(self, task: Task) -> TaskCheckpoint: ...
     def load(self, task_id: str) -> TaskCheckpoint | None: ...
 
-    def restore_task(self, task_id: str) -> Task:
-        """Rehydrate an unfinished task without silently replaying unsafe work.
-
-        A task found RUNNING after a process restart may have completed external
-        side effects before the crash. Only explicitly retry-safe tasks can be
-        returned to the queue automatically.
-        """
-        checkpoint = self.load(task_id)
-        if checkpoint is None:
-            raise KeyError(f"No checkpoint found for task: {task_id}")
-        if checkpoint.status in {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED}:
-            raise ValueError(f"Task '{task_id}' is terminal and cannot be resumed")
-        if checkpoint.status == TaskStatus.RUNNING and not checkpoint.retry_safe:
-            raise UnsafeResumeError(
-                "Task was running at interruption and is not marked retry_safe; "
-                "reconcile possible side effects before resubmitting it"
-            )
-        return Task(
-            goal=checkpoint.goal,
-            input=checkpoint.input,
-            task_id=checkpoint.task_id,
-            parent_task_id=checkpoint.parent_task_id,
-            required_capabilities=frozenset(checkpoint.required_capabilities),
-            allowed_tools=frozenset(checkpoint.allowed_tools),
-            retry_safe=checkpoint.retry_safe,
-            status=TaskStatus.QUEUED,
-            output=checkpoint.output,
-            errors=list(checkpoint.errors),
-        )
+    def restore_task(self, task_id: str) -> Task: ...
 
     def list_incomplete(self, limit: int = 100) -> list[TaskCheckpoint]: ...
 
@@ -197,6 +169,36 @@ class SQLiteCheckpointStore:
                 (task_id,),
             ).fetchone()
         return None if row is None else self._from_row(row)
+
+    def restore_task(self, task_id: str) -> Task:
+        """Rehydrate an unfinished task without silently replaying unsafe work.
+
+        A task found RUNNING after a process restart may have completed external
+        side effects before the crash. Only explicitly retry-safe tasks can be
+        returned to the queue automatically.
+        """
+        checkpoint = self.load(task_id)
+        if checkpoint is None:
+            raise KeyError(f"No checkpoint found for task: {task_id}")
+        if checkpoint.status in {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED}:
+            raise ValueError(f"Task '{task_id}' is terminal and cannot be resumed")
+        if checkpoint.status == TaskStatus.RUNNING and not checkpoint.retry_safe:
+            raise UnsafeResumeError(
+                "Task was running at interruption and is not marked retry_safe; "
+                "reconcile possible side effects before resubmitting it"
+            )
+        return Task(
+            goal=checkpoint.goal,
+            input=checkpoint.input,
+            task_id=checkpoint.task_id,
+            parent_task_id=checkpoint.parent_task_id,
+            required_capabilities=frozenset(checkpoint.required_capabilities),
+            allowed_tools=frozenset(checkpoint.allowed_tools),
+            retry_safe=checkpoint.retry_safe,
+            status=TaskStatus.QUEUED,
+            output=checkpoint.output,
+            errors=list(checkpoint.errors),
+        )
 
     def list_incomplete(self, limit: int = 100) -> list[TaskCheckpoint]:
         if not 1 <= limit <= 1000:
