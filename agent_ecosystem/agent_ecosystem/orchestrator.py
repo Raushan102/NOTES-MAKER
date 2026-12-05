@@ -197,6 +197,10 @@ class MasterOrchestrator:
                 "subtask_ids": [subtask.task_id for _, subtask in assignments],
             }
             self._checkpoint(task)
+            # Persist the complete child-task set before dispatch so a process
+            # interruption cannot lose work that was planned but not yet started.
+            for assignment in assignments:
+                self._checkpoint(assignment.task)
             result = await self.execute(assignments)
             if isinstance(result, FailureReport):
                 task.status = TaskStatus.FAILED
