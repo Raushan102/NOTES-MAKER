@@ -21,7 +21,7 @@ class NoteQuizAttemptCreate(BaseModel):
         for key, selected in value.items():
             if not key.isdigit() or (len(key) > 1 and key.startswith("0")):
                 raise ValueError("Answer keys must be zero-based question indexes.")
-            if selected not in range(4):
+            if isinstance(selected, bool) or selected not in range(4):
                 raise ValueError("Selected option indexes must be between 0 and 3.")
             normalized[str(int(key))] = selected
         return normalized
