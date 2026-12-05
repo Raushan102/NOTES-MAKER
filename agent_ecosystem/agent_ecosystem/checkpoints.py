@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import sqlite3
+import time
+from uuid import uuid4
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -40,6 +42,8 @@ class CheckpointStore(Protocol):
 
     def list_incomplete(self, limit: int = 100) -> list[TaskCheckpoint]: ...
     def list_children(self, parent_task_id: str, limit: int = 1000) -> list[TaskCheckpoint]: ...
+    def acquire_resume_lease(self, parent_task_id: str, lease_seconds: int = 300) -> str | None: ...
+    def release_resume_lease(self, parent_task_id: str, token: str) -> bool: ...
 
 
 class CheckpointSerializationError(ValueError):
@@ -93,6 +97,15 @@ class SQLiteCheckpointStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_ecosystem_checkpoints_parent "
                 "ON ecosystem_task_checkpoints(parent_task_id, updated_at)"
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ecosystem_resume_leases (
+                    parent_task_id TEXT PRIMARY KEY,
+                    lease_token TEXT NOT NULL,
+                    expires_at REAL NOT NULL
+                )
+                """
             )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_ecosystem_checkpoints_status "
@@ -224,6 +237,41 @@ class SQLiteCheckpointStore:
                 (parent_task_id, limit),
             ).fetchall()
         return [self._from_row(row) for row in rows]
+
+    def acquire_resume_lease(self, parent_task_id: str, lease_seconds: int = 300) -> str | None:
+        """Atomically claim a parent resume lease; expired leases can be reclaimed."""
+        if not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be between 1 and 3600")
+        now = time.time()
+        token = str(uuid4())
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = connection.execute(
+                "SELECT expires_at FROM ecosystem_resume_leases WHERE parent_task_id = ?",
+                (parent_task_id,),
+            ).fetchone()
+            if current is not None and float(current["expires_at"]) > now:
+                return None
+            connection.execute(
+                """
+                INSERT INTO ecosystem_resume_leases(parent_task_id, lease_token, expires_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(parent_task_id) DO UPDATE SET
+                    lease_token=excluded.lease_token,
+                    expires_at=excluded.expires_at
+                """,
+                (parent_task_id, token, now + lease_seconds),
+            )
+        return token
+
+    def release_resume_lease(self, parent_task_id: str, token: str) -> bool:
+        """Release only the lease owned by this caller."""
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM ecosystem_resume_leases WHERE parent_task_id = ? AND lease_token = ?",
+                (parent_task_id, token),
+            )
+            return cursor.rowcount == 1
 
     def list_incomplete(self, limit: int = 100) -> list[TaskCheckpoint]:
         if not 1 <= limit <= 1000:
