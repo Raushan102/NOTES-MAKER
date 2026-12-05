@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -79,6 +79,7 @@ def submit_remedial_quiz(
                 existing.note_id != note_id
                 or existing.topic_id != topic_id
                 or existing.remedial_version != remedial_version
+                or existing.source_content_version != remedial.source_content_version
                 or existing.answers != payload.answers
             ):
                 raise HTTPException(status_code=409, detail="This idempotency key was already used for another submission.")
@@ -155,12 +156,52 @@ def submit_remedial_quiz(
                 existing.note_id == note_id
                 and existing.topic_id == topic_id
                 and existing.remedial_version == remedial_version
+                and existing.source_content_version == remedial.source_content_version
                 and existing.answers == payload.answers
             ):
                 return _attempt_out(existing)
         raise HTTPException(status_code=409, detail="The remedial quiz submission changed concurrently.") from exc
     db.refresh(row)
     return _attempt_out(row)
+
+
+@router.get("/{note_id}/topics/{topic_id}/remedial/{remedial_version}/attempts")
+def list_remedial_quiz_attempts(
+    note_id: int,
+    topic_id: int,
+    remedial_version: int,
+    limit: int = Query(default=20, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> list[dict[str, Any]]:
+    """List attempts only for this owner and this exact remedial revision."""
+    _owned_note(db, note_id, user["id"])
+    topic = db.scalar(select(NoteTopic.id).where(
+        NoteTopic.id == topic_id, NoteTopic.note_id == note_id
+    ))
+    if topic is None:
+        raise HTTPException(status_code=404, detail="Topic not found.")
+    remedial = db.scalar(select(NoteTopicRemedialVersion).where(
+        NoteTopicRemedialVersion.note_id == note_id,
+        NoteTopicRemedialVersion.topic_id == topic_id,
+        NoteTopicRemedialVersion.owner_id == user["id"],
+        NoteTopicRemedialVersion.version == remedial_version,
+    ))
+    if remedial is None:
+        raise HTTPException(status_code=404, detail="Remedial quiz not found.")
+    rows = db.scalars(
+        select(NoteRemedialQuizAttempt)
+        .where(
+            NoteRemedialQuizAttempt.owner_id == user["id"],
+            NoteRemedialQuizAttempt.note_id == note_id,
+            NoteRemedialQuizAttempt.topic_id == topic_id,
+            NoteRemedialQuizAttempt.source_content_version == remedial.source_content_version,
+            NoteRemedialQuizAttempt.remedial_version == remedial_version,
+        )
+        .order_by(NoteRemedialQuizAttempt.created_at.desc(), NoteRemedialQuizAttempt.id.desc())
+        .limit(limit)
+    ).all()
+    return [_attempt_out(row) for row in rows]
 
 
 @router.get("/{note_id}/topics/{topic_id}/remedial/{remedial_version}/attempts/{attempt_id}")
