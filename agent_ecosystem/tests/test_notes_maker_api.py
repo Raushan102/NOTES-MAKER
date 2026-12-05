@@ -107,3 +107,32 @@ async def test_api_client_enforces_application_content_size_and_strict_version()
             1, 2, expected_version=True, content={},
             access_token="token",
         )
+
+
+
+@pytest.mark.asyncio
+async def test_api_client_reports_progress_with_service_secret_without_user_bearer():
+    seen = {}
+
+    def handler(request):
+        seen["path"] = request.url.path
+        seen["service_token"] = request.headers.get("X-Agent-Service-Token")
+        seen["authorization"] = request.headers.get("Authorization")
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(204)
+
+    client = NotesMakerAPIClient(
+        NotesMakerAPIConfig("https://notes.example.test"),
+        transport=httpx.MockTransport(handler),
+    )
+    await client.report_generation_progress(
+        4, 88, stage="Executing planned work packages", progress=35,
+        service_token="s" * 40,
+    )
+
+    assert seen == {
+        "path": "/api/notes/4/generation-jobs/88/agent-progress",
+        "service_token": "s" * 40,
+        "authorization": None,
+        "payload": {"stage": "Executing planned work packages", "progress": 35},
+    }
