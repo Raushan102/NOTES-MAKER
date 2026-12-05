@@ -167,8 +167,12 @@ class PlaywrightBrowserRenderer:
         )
         if form_metadata["method"] != "get":
             raise BrowserAcquisitionError("Browser interactions permit public GET search forms only")
-        if await form_locator.locator('input[type="password"]').count():
-            raise BrowserAcquisitionError("Authenticated forms are not supported")
+        if await form_locator.locator("input").count() != 1:
+            raise BrowserAcquisitionError(
+                "Search forms may contain only the selected text/search input"
+            )
+        if await form_locator.locator("select, textarea").count():
+            raise BrowserAcquisitionError("Search forms cannot submit additional form fields")
         action = canonicalize_source_url(form_metadata["action"])
         current = urlsplit(page.url)
         target = urlsplit(action)
