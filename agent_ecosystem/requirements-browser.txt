@@ -1,0 +1,2 @@
+# Base project + browser automation dependencies
+-e .[research-browser]
