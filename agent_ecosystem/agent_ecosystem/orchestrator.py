@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 from .agents import AgentRegistry
-from .recovery import FailureAttempt, FailureReport, classify_failure
+from .recovery import FailureAttempt, FailureReport, classify_failure, safe_error_message
 from .tasks import Task, TaskStatus
 
 
@@ -51,7 +51,7 @@ class MasterOrchestrator:
                 failures.append(FailureAttempt(
                     component=assignment.role,
                     kind=kind,
-                    message=str(exc),
+                    message=safe_error_message(exc),
                     recovery_action=self._suggest_recovery(kind),
                     recoverable=kind not in {kind.INVALID_CREDENTIALS, kind.PERMISSION_DENIED},
                 ))
@@ -65,6 +65,38 @@ class MasterOrchestrator:
                 next_steps=["Review each failure and retry only after applying its classified recovery action."],
             )
         return results
+
+    async def execute_task(self, task: Task, planner: Any) -> list[Any] | FailureReport:
+        """Plan a root task dynamically, then execute its registered worker assignments."""
+        task.status = TaskStatus.RUNNING
+        try:
+            plan = await planner.plan(task)
+            assignments = [
+                WorkerAssignment(role, subtask)
+                for role, subtask in plan.to_tasks(task)
+            ]
+            result = await self.execute(assignments)
+            if isinstance(result, FailureReport):
+                task.status = TaskStatus.FAILED
+                return result
+            task.output = {"plan_summary": plan.summary, "results": result}
+            task.status = TaskStatus.COMPLETED
+            return result
+        except Exception as exc:
+            task.status = TaskStatus.FAILED
+            kind = classify_failure(exc)
+            return FailureReport(
+                task_id=task.task_id,
+                summary="Task planning or orchestration failed",
+                attempts=[FailureAttempt(
+                    component="master_orchestrator",
+                    kind=kind,
+                    message=safe_error_message(exc),
+                    recovery_action=self._suggest_recovery(kind),
+                    recoverable=kind not in {kind.INVALID_CREDENTIALS, kind.PERMISSION_DENIED},
+                )],
+                next_steps=["Inspect the diagnostic and correct the plan/provider configuration before retrying."],
+            )
 
     @staticmethod
     def _suggest_recovery(kind: Any) -> str:
