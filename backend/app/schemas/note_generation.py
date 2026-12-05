@@ -49,3 +49,11 @@ class NoteGenerationJobOut(BaseModel):
     stage: str | None = None
     progress: int = 0
     error: str | None = None
+
+
+class AgentEcosystemGenerationRequest(BaseModel):
+    """Bounded user instructions forwarded to the private agent service."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    additional_instructions: str = Field(default="", max_length=8000)
