@@ -7,7 +7,6 @@ robots, terms, rate-limit, DNS/IP, redirect, and byte-budget checks.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -109,7 +108,7 @@ class PlaywrightBrowserRenderer:
         acquisition: ResearchAcquisitionService,
         *,
         limits: BrowserRenderLimits | None = None,
-        javascript_enabled: bool = True,
+        javascript_enabled: bool = False,
     ) -> None:
         self.gateway = BrowserNetworkGateway(acquisition, limits=limits)
         self.limits = limits or BrowserRenderLimits()
@@ -182,9 +181,12 @@ class PlaywrightBrowserRenderer:
                         await route.abort("blockedbyclient")
 
                 await page.route("**/*", route_request)
-                # Playwright versions that support explicit websocket routing
-                # block it; versions without it still cannot open arbitrary
-                # network sockets because browser egress is isolated by deploy.
+                # When scripts are enabled, require explicit websocket routing.
+                # The deployment must additionally deny direct browser egress.
+                if self.javascript_enabled and not hasattr(page, "route_web_socket"):
+                    raise BrowserAcquisitionError(
+                        "This Playwright version cannot enforce websocket policy"
+                    )
                 if hasattr(page, "route_web_socket"):
                     async def block_websocket(websocket_route):
                         await websocket_route.close()
