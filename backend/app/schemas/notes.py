@@ -139,7 +139,10 @@ class ReferenceImageVisual(BaseModel):
             return value
         if value.scheme != "https":
             raise ValueError("Reference image and attribution URLs must use HTTPS")
-        host = (urlsplit(str(value)).hostname or "").lower().rstrip(".")
+        parsed = urlsplit(str(value))
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if parsed.username or parsed.password or parsed.port not in (None, 443):
+            raise ValueError("Reference image and attribution URLs cannot contain credentials or custom ports")
         if (
             host in {"localhost", "localhost.localdomain"}
             or host.endswith((".localhost", ".local", ".internal"))

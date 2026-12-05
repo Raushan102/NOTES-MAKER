@@ -58,7 +58,14 @@ class CommonsImageSearchProvider:
             raise ValueError("Commons image search limits must be positive")
         canonical = canonicalize_source_url(api_url)
         parsed = urlsplit(canonical)
-        if parsed.scheme != "https" or parsed.hostname != "commons.wikimedia.org" or parsed.path.rstrip("/") != "/w/api.php":
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname != "commons.wikimedia.org"
+            or parsed.port not in (None, 443)
+            or parsed.username
+            or parsed.password
+            or parsed.path.rstrip("/") != "/w/api.php"
+        ):
             raise ValueError("Commons image search must use the Wikimedia Commons Action API")
         self.fetcher = fetcher
         self.api_url = canonical
@@ -123,9 +130,20 @@ class CommonsImageSearchProvider:
                 continue
             if not image_url.startswith("https://") or not source_url.startswith("https://"):
                 continue
-            image_host = (urlsplit(image_url).hostname or "").lower()
-            source_host = (urlsplit(source_url).hostname or "").lower()
-            if image_host != "upload.wikimedia.org" or source_host != "commons.wikimedia.org":
+            image_parts = urlsplit(image_url)
+            source_parts = urlsplit(source_url)
+            image_host = (image_parts.hostname or "").lower()
+            source_host = (source_parts.hostname or "").lower()
+            if (
+                image_host != "upload.wikimedia.org"
+                or source_host != "commons.wikimedia.org"
+                or image_parts.port not in (None, 443)
+                or source_parts.port not in (None, 443)
+                or image_parts.username
+                or image_parts.password
+                or source_parts.username
+                or source_parts.password
+            ):
                 continue
 
             metadata = info.get("extmetadata")
