@@ -51,7 +51,8 @@ async def test_bridge_runs_task_and_saves_via_version_checked_api():
 
     bridge = NotesMakerGenerationBridge(api=api, task_runner=task_runner)
     result = await bridge.generate_topic(
-        note_id=3, topic_id=9, access_token="private-user-token"
+        note_id=3, topic_id=9, expected_content_version=2,
+        access_token="private-user-token"
     )
 
     task = seen["task"]
@@ -95,3 +96,26 @@ async def test_bridge_refuses_invalid_topic_version_before_running_agents():
             note_id=3, topic_id=9, access_token="token"
         )
     assert not called
+
+
+
+@pytest.mark.asyncio
+async def test_bridge_rejects_topic_version_drift_before_running_agents():
+    api = FakeAPI()
+    called = False
+
+    async def task_runner(_task):
+        nonlocal called
+        called = True
+        return {"content": {"sections": []}}
+
+    bridge = NotesMakerGenerationBridge(api=api, task_runner=task_runner)
+    with pytest.raises(NotesMakerGenerationError, match="changed after this generation job"):
+        await bridge.generate_topic(
+            note_id=3,
+            topic_id=9,
+            expected_content_version=1,
+            access_token="token",
+        )
+    assert not called
+    assert api.saved == []
