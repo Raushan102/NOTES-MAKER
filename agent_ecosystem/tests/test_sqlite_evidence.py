@@ -101,3 +101,43 @@ def test_sqlite_registry_rejects_unapproved_source_before_persisting(tmp_path):
     with pytest.raises(PermissionError):
         registry.add(source(), denied)
     assert registry.list_sources() == ()
+
+
+
+def test_sqlite_registry_scopes_evidence_to_the_originating_task(tmp_path):
+    registry = SQLiteResearchSourceRegistry(tmp_path / "evidence.sqlite3")
+    item = registry.add(source(), policy())
+    registry.associate_task("task-a", item.citation_id)
+
+    assert registry.get_for_task("task-a", item.citation_id) == item
+    assert registry.list_for_task("task-a") == (item,)
+    assert registry.list_for_task("task-b") == ()
+    with pytest.raises(KeyError):
+        registry.get_for_task("task-b", item.citation_id)
+
+    reopened = SQLiteResearchSourceRegistry(tmp_path / "evidence.sqlite3")
+    assert reopened.get_for_task("task-a", item.citation_id) == item
+    with pytest.raises(KeyError):
+        reopened.get_for_task("task-b", item.citation_id)
+
+
+def test_sqlite_registry_migrates_schema_v1_to_v2(tmp_path):
+    path = tmp_path / "legacy.sqlite3"
+    registry = SQLiteResearchSourceRegistry(path)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE evidence_meta SET value='1' WHERE key='schema_version'"
+        )
+
+    migrated = SQLiteResearchSourceRegistry(path)
+    with sqlite3.connect(path) as db:
+        version = db.execute(
+            "SELECT value FROM evidence_meta WHERE key='schema_version'"
+        ).fetchone()[0]
+        tables = {
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+    assert version == "2"
+    assert "evidence_task_links" in tables
