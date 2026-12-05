@@ -6,7 +6,7 @@ import json
 from contextlib import contextmanager
 from typing import Any, Iterator
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.db import SessionLocal
@@ -32,13 +32,13 @@ def owner_session(owner_id: str) -> Iterator[Session]:
         if db.bind is not None and db.bind.dialect.name == "postgresql":
             connection = db.connection()
             connection.exec_driver_sql("SET LOCAL ROLE authenticated")
-            connection.exec_driver_sql(
-                "SELECT set_config('request.jwt.claim.sub', %s, true)",
-                (owner_id,),
+            connection.execute(
+                text("SELECT set_config('request.jwt.claim.sub', :user_id, true)"),
+                {"user_id": owner_id},
             )
-            connection.exec_driver_sql(
-                "SELECT set_config('request.jwt.claims', %s, true)",
-                (json.dumps({"sub": owner_id, "role": "authenticated"}),),
+            connection.execute(
+                text("SELECT set_config('request.jwt.claims', :claims, true)"),
+                {"claims": json.dumps({"sub": owner_id, "role": "authenticated"})},
             )
         yield db
     finally:
