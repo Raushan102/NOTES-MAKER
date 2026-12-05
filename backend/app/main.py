@@ -22,7 +22,7 @@ from app.services.note_generation_jobs import (
     resume_queued_note_generation_jobs,
 )
 from app.errors import AppError
-from app.mcp_server import streamable_http_app
+from app.mcp_server import router as dost_proposal_router, streamable_http_app
 from app.routes import auth, chat, health, jobs, notes, syllabus, tests, topics, user_notes, note_hierarchy, note_generation, note_quiz, note_learning, note_chat, note_practice_tests, note_remedial_quiz
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -176,6 +176,7 @@ app.include_router(note_learning.router, prefix="/api")
 app.include_router(note_chat.router, prefix="/api")
 app.include_router(note_practice_tests.router, prefix="/api")
 app.include_router(note_remedial_quiz.router, prefix="/api")
+app.include_router(dost_proposal_router, prefix="/api")
 
 # The former global demo APIs use a shared STUDENT_ID and are not multi-user
 # safe. Keep them opt-in for backward compatibility; private note APIs above
