@@ -111,14 +111,14 @@ async def test_build_generation_bridge_registers_research_search_with_dual_grant
         await executor.invoke(
             "research.fetch_evidence",
             {"citation_ids": ["a" * 16]},
-            ToolGrant(role_tools=tools, task_tools=tools, task_id="task-a"),
+            ToolGrant(role_tools=tools, task_tools=tools),
         )
 
     with pytest.raises(ValueError, match="provider selection"):
         await executor.invoke(
             "research.search",
             {"query": "agents", "providers": ["unknown"]},
-            ToolGrant(role_tools=tools, task_tools=tools),
+            ToolGrant(role_tools=tools, task_tools=tools, task_id="task-a"),
         )
 
     with pytest.raises(PolicyDenied):
