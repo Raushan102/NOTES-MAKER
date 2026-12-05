@@ -220,7 +220,8 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
             ):
                 raise ValueError("Provide between one and three citation IDs")
             evidence = await research_client.fetch_evidence(
-                context.task_id, tuple(citation_ids)
+                (context.parent_task_id if context.role_name == "master" and context.parent_task_id else context.task_id),
+                tuple(citation_ids)
             )
             return {
                 "results": evidence["results"],
@@ -235,8 +236,9 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
                 name="research.fetch_evidence",
                 description=(
                     "Retrieve stored source content and provenance for citation IDs previously "
-                    "returned to this task by research.search. The current task identity is "
-                    "provided securely by the runtime and must not be supplied. Arguments: "
+                    "returned to this worker task by research.search, or its child workers when "
+                    "called by the master synthesis role. The runtime selects the evidence scope "
+                    "from trusted role/task context. Arguments: "
                     "{citation_ids: string[]} (one to three IDs). Cross-task evidence access is denied."
                 ),
                 risk="low",
@@ -254,6 +256,7 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
         max_verification_rounds=settings.max_verification_rounds,
         tool_executor=tool_executor if worker_allowed_tools else None,
         worker_allowed_tools=worker_allowed_tools,
+        master_allowed_tools=worker_allowed_tools,
     )
     api = NotesMakerAPIClient(NotesMakerAPIConfig(
         base_url=settings.notes_maker_api_base_url,
