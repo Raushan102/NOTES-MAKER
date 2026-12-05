@@ -12,8 +12,8 @@ class FakeSearchClient:
     def __init__(self, *args, **kwargs):
         self.calls = []
 
-    async def search(self, query, *, task_id, providers=(), max_results=8):
-        self.calls.append((query, task_id, providers, max_results))
+    async def search(self, query, *, task_id, parent_task_id=None, providers=(), max_results=8):
+        self.calls.append((query, task_id, parent_task_id, providers, max_results))
         return {
             "results": [{
                 "citation_id": "a" * 16,
@@ -98,7 +98,7 @@ async def test_build_generation_bridge_registers_research_search_with_dual_grant
     )
     assert result["results"][0]["citation_id"] == "a" * 16
     assert len(result["results"][0]["snippet"]) == 1200
-    assert fake_search.calls == [("agent orchestration", "task-a", ("arxiv",), 1)]
+    assert fake_search.calls == [("agent orchestration", "task-a", None, ("arxiv",), 1)]
 
     fetched = await executor.invoke(
         "research.fetch_evidence",
