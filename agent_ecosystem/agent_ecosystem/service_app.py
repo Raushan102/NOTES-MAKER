@@ -15,6 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field
+
 from .checkpoints import SQLiteCheckpointStore
 from .integrations.notes_maker_api import (
     NotesMakerAPIClient,
@@ -95,23 +98,16 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
     return NotesMakerGenerationBridge(api=api, task_runner=runtime.run)
 
 
+class GenerateTopicRequest(BaseModel):
+    additional_instructions: str = Field(default="", max_length=8000)
+
+
 def create_app(
     settings: ServiceSettings | None = None,
     *,
     bridge_override: Any = None,
 ):
-    try:
-        from fastapi import FastAPI, Header, HTTPException
-        from pydantic import BaseModel, Field
-    except ImportError as exc:
-        raise RuntimeError(
-            "Install the optional 'service' dependency to run the ecosystem API"
-        ) from exc
-
     chosen_settings = settings or ServiceSettings.from_env()
-
-    class GenerateTopicRequest(BaseModel):
-        additional_instructions: str = Field(default="", max_length=8000)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -140,6 +136,8 @@ def create_app(
         authorization: str | None = Header(default=None),
         x_agent_service_token: str | None = Header(default=None),
     ):
+        if note_id < 1 or topic_id < 1:
+            raise HTTPException(status_code=422, detail="Note and topic IDs must be positive")
         if not x_agent_service_token or not hmac.compare_digest(
             x_agent_service_token, chosen_settings.service_token
         ):
