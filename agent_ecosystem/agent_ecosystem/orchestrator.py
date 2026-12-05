@@ -504,7 +504,7 @@ class MasterOrchestrator:
             )
         return results
 
-    async def execute_task(self, task: Task, planner: Any) -> list[Any] | FailureReport:
+    async def execute_task(self, task: Task, planner: Any, *, result_merger: Any = None) -> Any | FailureReport:
         """Plan a root task dynamically, then execute its registered worker assignments."""
         task.status = TaskStatus.RUNNING
         try:
@@ -534,14 +534,16 @@ class MasterOrchestrator:
                 } for attempt in result.attempts)
                 self._checkpoint(task)
                 return result
+            merged = await result_merger(task, plan, result) if result_merger is not None else None
             task.output = {
                 "plan_summary": plan.summary,
                 "subtask_ids": [assignment.task.task_id for assignment in assignments],
                 "results": result,
+                **({"merged_result": merged} if result_merger is not None else {}),
             }
             task.status = TaskStatus.COMPLETED
             self._checkpoint(task)
-            return result
+            return merged if result_merger is not None else result
         except Exception as exc:
             task.status = TaskStatus.FAILED
             kind = classify_failure(exc)
