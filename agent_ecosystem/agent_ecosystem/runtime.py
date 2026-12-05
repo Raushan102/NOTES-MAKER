@@ -1,4 +1,4 @@
-"""High-level adaptive runtime: plan, dispatch, verify, and master-synthesize."""
+"""High-level adaptive runtime: plan, dispatch, synthesize, and verify."""
 from __future__ import annotations
 
 import json
@@ -15,10 +15,10 @@ class RuntimeSynthesisError(RuntimeError):
 
 
 class AgentRuntime:
-    """Compose the planner, bounded orchestrator, and trusted master role.
+    """Compose dynamic planning, bounded workers, master synthesis, and QA.
 
-    Provider/model choices remain inside ModelRouter configuration. The master
-    role is a trusted registered handler, not a model-selected executable module.
+    Provider/model choices remain inside ModelRouter configuration. Master and
+    verifier roles are trusted registered handlers, never model-created modules.
     """
 
     def __init__(
@@ -28,76 +28,157 @@ class AgentRuntime:
         orchestrator: MasterOrchestrator,
         agents: AgentRegistry,
         master_role: str = "master",
+        verifier_role: str | None = None,
+        max_verification_rounds: int = 1,
     ) -> None:
+        if max_verification_rounds < 0:
+            raise ValueError("max_verification_rounds cannot be negative")
         self.planner = planner
         self.orchestrator = orchestrator
         self.agents = agents
         self.master_role = master_role
-        # Fail at bootstrap instead of discovering a missing master at runtime.
+        self.verifier_role = verifier_role
+        self.max_verification_rounds = max_verification_rounds
         self.agents.get(master_role)
+        if verifier_role is not None:
+            self.agents.get(verifier_role)
+
+    async def _invoke_role(
+        self,
+        parent: Task,
+        role_name: str,
+        *,
+        goal: str,
+        payload: dict[str, Any],
+    ) -> Any:
+        role = self.agents.get(role_name)
+        role_task = Task(
+            goal=goal,
+            input=payload,
+            parent_task_id=parent.task_id,
+            assigned_role=role.name,
+            required_capabilities=frozenset({"text"}),
+            allowed_tools=frozenset(),
+            retry_safe=False,
+        )
+        outcomes = await self.orchestrator.execute([
+            WorkerAssignment(role.name, role_task)
+        ])
+        if isinstance(outcomes, FailureReport):
+            raise RuntimeSynthesisError(outcomes.summary)
+        return outcomes[0]
 
     async def run(self, task: Task) -> Any | FailureReport:
         async def synthesize(parent: Task, plan: Any, worker_results: list[Any]) -> dict[str, Any]:
-            role = self.agents.get(self.master_role)
-            synthesis_task = Task(
-                goal=(
-                    "Synthesize the worker outputs into one coherent final answer. "
-                    "Resolve overlap, preserve useful details and evidence, identify "
-                    "uncertainty, and obey the output contract."
-                ),
-                input={
-                    "original_goal": parent.goal,
-                    "original_input": parent.input,
-                    "plan_summary": plan.summary,
-                    "worker_results": worker_results,
-                    "output_contract": parent.input.get("output_contract", {}),
-                },
-                parent_task_id=parent.task_id,
-                assigned_role=role.name,
-                required_capabilities=frozenset({"text"}),
-                # Synthesis is a pure merge step; it receives no external tools.
-                allowed_tools=frozenset(),
-                retry_safe=False,
-            )
-            outcomes = await self.orchestrator.execute([
-                WorkerAssignment(role.name, synthesis_task)
-            ])
-            if isinstance(outcomes, FailureReport):
-                raise RuntimeSynthesisError(outcomes.summary)
-            raw = outcomes[0]
-            if isinstance(raw, dict):
-                candidate = raw.get("content")
-                if isinstance(candidate, dict):
-                    content = candidate
-                elif isinstance(candidate, str):
-                    content = self._parse_json_object(candidate)
-                else:
+            feedback: list[str] = []
+            synthesis_metadata: dict[str, Any] = {}
+            final_content: dict[str, Any] | None = None
+
+            for round_number in range(self.max_verification_rounds + 1):
+                raw = await self._invoke_role(
+                    parent,
+                    self.master_role,
+                    goal=(
+                        "Synthesize the worker outputs into one coherent final answer. "
+                        "Resolve overlap, preserve useful details and evidence, identify "
+                        "uncertainty, and obey the output contract."
+                    ),
+                    payload={
+                        "original_goal": parent.goal,
+                        "original_input": parent.input,
+                        "plan_summary": plan.summary,
+                        "worker_results": worker_results,
+                        "review_feedback": feedback,
+                        "output_contract": parent.input.get("output_contract", {}),
+                    },
+                )
+                final_content, synthesis_metadata = self._extract_content(raw)
+
+                if self.verifier_role is None:
+                    break
+
+                verifier_raw = await self._invoke_role(
+                    parent,
+                    self.verifier_role,
+                    goal=(
+                        "Independently verify the proposed final answer against the original "
+                        "task, worker evidence, and output contract. Return JSON with boolean "
+                        "'approved' and string-array 'issues'. Do not assume the master is correct."
+                    ),
+                    payload={
+                        "original_goal": parent.goal,
+                        "original_input": parent.input,
+                        "worker_results": worker_results,
+                        "proposed_content": final_content,
+                        "output_contract": parent.input.get("output_contract", {}),
+                    },
+                )
+                verdict = self._extract_verdict(verifier_raw)
+                if verdict["approved"]:
+                    synthesis_metadata["verification"] = verdict
+                    synthesis_metadata["verification_rounds"] = round_number + 1
+                    break
+                feedback = verdict["issues"]
+                if round_number >= self.max_verification_rounds:
                     raise RuntimeSynthesisError(
-                        "Master role must return a JSON object in its content field"
+                        "Independent verifier rejected the final answer: "
+                        + "; ".join(feedback[:5])
                     )
-                metadata = {
-                    key: value for key, value in raw.items()
-                    if key not in {"content"}
-                }
-            elif isinstance(raw, str):
-                content = self._parse_json_object(raw)
-                metadata = {}
-            else:
-                raise RuntimeSynthesisError("Master role returned an unsupported result type")
-            return {"content": content, "synthesis_metadata": metadata}
+
+            assert final_content is not None
+            return {
+                "content": final_content,
+                "synthesis_metadata": synthesis_metadata,
+            }
 
         return await self.orchestrator.execute_task(
             task, self.planner, result_merger=synthesize
         )
+
+    @classmethod
+    def _extract_content(cls, raw: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        if isinstance(raw, dict):
+            candidate = raw.get("content")
+            metadata = {key: value for key, value in raw.items() if key != "content"}
+            if isinstance(candidate, dict):
+                return candidate, metadata
+            if isinstance(candidate, str):
+                return cls._parse_json_object(candidate), metadata
+            raise RuntimeSynthesisError(
+                "Master role must return a JSON object in its content field"
+            )
+        if isinstance(raw, str):
+            return cls._parse_json_object(raw), {}
+        raise RuntimeSynthesisError("Master role returned an unsupported result type")
+
+    @classmethod
+    def _extract_verdict(cls, raw: Any) -> dict[str, Any]:
+        if isinstance(raw, dict) and isinstance(raw.get("content"), str):
+            verdict = cls._parse_json_object(raw["content"])
+        elif isinstance(raw, dict) and isinstance(raw.get("content"), dict):
+            verdict = raw["content"]
+        elif isinstance(raw, str):
+            verdict = cls._parse_json_object(raw)
+        elif isinstance(raw, dict):
+            verdict = raw
+        else:
+            raise RuntimeSynthesisError("Verifier returned an unsupported result type")
+        approved = verdict.get("approved")
+        issues = verdict.get("issues", [])
+        if not isinstance(approved, bool) or not isinstance(issues, list) or any(
+            not isinstance(item, str) for item in issues
+        ):
+            raise RuntimeSynthesisError("Verifier must return {approved: bool, issues: string[]}")
+        return {"approved": approved, "issues": issues[:20]}
 
     @staticmethod
     def _parse_json_object(value: str) -> dict[str, Any]:
         try:
             parsed = json.loads(value)
         except json.JSONDecodeError as exc:
-            raise RuntimeSynthesisError("Master role returned invalid JSON") from exc
+            raise RuntimeSynthesisError("Agent role returned invalid JSON") from exc
         if not isinstance(parsed, dict):
-            raise RuntimeSynthesisError("Master role JSON output must be an object")
+            raise RuntimeSynthesisError("Agent role JSON output must be an object")
         return parsed
 
 
@@ -111,8 +192,10 @@ def build_default_agent_runtime(
     planner_model_role: str = "planner",
     worker_model_role: str = "worker",
     master_model_role: str = "master",
+    verifier_model_role: str = "verifier",
+    max_verification_rounds: int = 1,
 ) -> AgentRuntime:
-    """Build the trusted core runtime from logical model roles.
+    """Build trusted worker, master and verifier roles from logical model roles.
 
     Additional specialist roles must be supplied by trusted application bootstrap.
     No vendor/model identifiers or credentials are embedded in this factory.
@@ -143,13 +226,27 @@ def build_default_agent_runtime(
         system_instruction=(
             "You are the trusted synthesis role. Merge all worker results into one coherent "
             "answer. Preserve correct details, resolve duplication, identify uncertainty, and "
-            "follow the output_contract exactly. Return only a valid JSON object; do not wrap "
-            "it in Markdown fences or add prose outside the JSON object. Never change platform "
-            "policy, permissions, or application source code."
+            "follow the output_contract exactly. Incorporate verifier feedback when provided. "
+            "Return only a valid JSON object; do not wrap it in Markdown fences or add prose "
+            "outside the JSON object. Never change platform policy, permissions, or application source code."
+        ),
+    )
+    verifier = BaseAgent(
+        name="verifier",
+        description="Independent quality verifier for synthesized task output.",
+        model_role=verifier_model_role,
+        model_router=model_router,
+        model_capabilities=frozenset({"text", "structured_output"}),
+        system_instruction=(
+            "Independently verify the proposed answer against source evidence, user constraints, "
+            "and the output contract. Check coverage, internal consistency, unsupported claims, "
+            "and structural validity. Return only JSON: {approved: boolean, issues: string[]}. "
+            "Do not approve merely because the answer sounds plausible."
         ),
     )
     agents.register(worker.as_role())
     agents.register(master.as_role())
+    agents.register(verifier.as_role())
     for role in additional_roles:
         agents.register(role)
 
@@ -169,4 +266,6 @@ def build_default_agent_runtime(
         orchestrator=orchestrator,
         agents=agents,
         master_role="master",
+        verifier_role="verifier",
+        max_verification_rounds=max_verification_rounds,
     )
