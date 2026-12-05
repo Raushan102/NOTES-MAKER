@@ -10,6 +10,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .search_catalog import SearchCatalog, SearchCatalogError
+from .research import canonicalize_source_url
 
 
 class ResearchSearchRequest(BaseModel):
@@ -157,14 +158,18 @@ class RemoteResearchSearchClient:
                     raise ValueError("Research gateway returned invalid result fields")
             if len(item["citation_id"]) != 16 or not item["citation_id"].isalnum():
                 raise ValueError("Research gateway returned an invalid citation ID")
+            try:
+                safe_url = canonicalize_source_url(item["url"])
+            except Exception as exc:
+                raise ValueError("Research gateway returned an unsafe source URL") from exc
             normalized.append({
                 "citation_id": item["citation_id"],
                 "provider": item["provider"][:40],
-                "url": item["url"][:2048],
+                "url": safe_url[:2048],
                 "title": item["title"][:500],
                 "snippet": item["snippet"][:4000],
                 "publisher": item["publisher"][:300],
-                "published_at": item["published_at"] if isinstance(item["published_at"], str) else None,
+                "published_at": item["published_at"][:100] if isinstance(item["published_at"], str) else None,
             })
         errors = {
             str(key)[:40]: str(value)[:80]
