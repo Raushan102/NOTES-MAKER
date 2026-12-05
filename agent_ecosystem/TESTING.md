@@ -39,12 +39,15 @@ The backend suite must pass with the ecosystem feature flag disabled. This verif
 
 Copy `config/models.example.toml` to a private `config/models.toml`. Configure a provider adapter and model ID in TOML; do not hardcode a vendor model ID in Python.
 
-For example, the sample file documents the Google GenAI LangChain adapter. Install its provider integration separately when selecting it:
+For example, the sample file documents the Google GenAI LangChain adapter. Install the generic adapter and the selected provider integration separately:
 
 ```powershell
+python -m pip install -e ".[langchain]"
 python -m pip install langchain-google-genai
 $env:GOOGLE_API_KEY = "<your-provider-key>"
 ```
+
+The generic `langchain` extra provides the `init_chat_model` entry point used by the adapter; the provider package supplies the selected vendor integration. Install the corresponding integration package instead when using a different provider.
 
 Configure the provider and logical `planner`, `worker`, `master`, and `verifier` roles in TOML. Keep the key in the process environment or secret manager, never in TOML, source code, task input, or checkpoints.
 
