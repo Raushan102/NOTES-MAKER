@@ -1,0 +1,175 @@
+"""Private FastAPI service exposing the agent runtime to NOTES-MAKER.
+
+The service accepts a user JWT only for the duration of a request and forwards
+it to NOTES-MAKER's authenticated API. It never stores the JWT or connects to
+the application database. Put this service behind a private network or trusted
+application proxy; require the separate service token on every request.
+"""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import os
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .checkpoints import SQLiteCheckpointStore
+from .integrations.notes_maker_api import (
+    NotesMakerAPIClient,
+    NotesMakerAPIConfig,
+    NotesMakerAPIError,
+)
+from .integrations.notes_maker_bridge import (
+    NotesMakerGenerationBridge,
+    NotesMakerGenerationError,
+)
+from .models import ModelRegistryStore, ModelRouter
+from .provider_factory import build_langchain_providers
+from .runtime import build_default_agent_runtime
+
+
+@dataclass(frozen=True)
+class ServiceSettings:
+    model_config_path: Path
+    notes_maker_api_base_url: str
+    service_token: str
+    checkpoint_db_path: Path
+    max_workers: int = 4
+    max_subtasks: int = 7
+    max_verification_rounds: int = 1
+    max_concurrent_requests: int = 2
+    task_timeout_seconds: float = 240.0
+
+    def __post_init__(self) -> None:
+        if len(self.service_token) < 32:
+            raise ValueError("AGENT_ECOSYSTEM_SERVICE_TOKEN must contain at least 32 characters")
+        if not self.notes_maker_api_base_url:
+            raise ValueError("NOTES_MAKER_API_BASE_URL is required")
+        if self.max_workers < 1 or self.max_subtasks < 1:
+            raise ValueError("Worker and subtask limits must be positive")
+        if self.max_verification_rounds < 0 or self.max_concurrent_requests < 1:
+            raise ValueError("Verification and concurrency limits are invalid")
+        if self.task_timeout_seconds <= 0:
+            raise ValueError("Task timeout must be positive")
+
+    @classmethod
+    def from_env(cls) -> "ServiceSettings":
+        return cls(
+            model_config_path=Path(os.getenv(
+                "AGENT_ECOSYSTEM_MODEL_CONFIG", "config/models.toml"
+            )),
+            notes_maker_api_base_url=os.getenv("NOTES_MAKER_API_BASE_URL", ""),
+            service_token=os.getenv("AGENT_ECOSYSTEM_SERVICE_TOKEN", ""),
+            checkpoint_db_path=Path(os.getenv(
+                "AGENT_ECOSYSTEM_CHECKPOINT_DB", "runtime/agent-ecosystem.sqlite3"
+            )),
+            max_workers=int(os.getenv("AGENT_ECOSYSTEM_MAX_WORKERS", "4")),
+            max_subtasks=int(os.getenv("AGENT_ECOSYSTEM_MAX_SUBTASKS", "7")),
+            max_verification_rounds=int(os.getenv("AGENT_ECOSYSTEM_MAX_VERIFICATION_ROUNDS", "1")),
+            max_concurrent_requests=int(os.getenv("AGENT_ECOSYSTEM_MAX_CONCURRENT_REQUESTS", "2")),
+            task_timeout_seconds=float(os.getenv("AGENT_ECOSYSTEM_TASK_TIMEOUT_SECONDS", "240")),
+        )
+
+
+def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBridge:
+    """Build a runtime from trusted config and provider credentials in environment."""
+    registry_store = ModelRegistryStore(settings.model_config_path)
+    initial_registry = registry_store.get()
+    providers = build_langchain_providers(initial_registry)
+    model_router = ModelRouter(registry_store, providers)
+    settings.checkpoint_db_path.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint_store = SQLiteCheckpointStore(settings.checkpoint_db_path)
+    runtime = build_default_agent_runtime(
+        model_router=model_router,
+        max_workers=settings.max_workers,
+        max_subtasks=settings.max_subtasks,
+        checkpoint_store=checkpoint_store,
+        max_verification_rounds=settings.max_verification_rounds,
+    )
+    api = NotesMakerAPIClient(NotesMakerAPIConfig(
+        base_url=settings.notes_maker_api_base_url,
+        timeout_seconds=min(settings.task_timeout_seconds, 240.0),
+    ))
+    return NotesMakerGenerationBridge(api=api, task_runner=runtime.run)
+
+
+def create_app(
+    settings: ServiceSettings | None = None,
+    *,
+    bridge_override: Any = None,
+):
+    try:
+        from fastapi import FastAPI, Header, HTTPException
+        from pydantic import BaseModel, Field
+    except ImportError as exc:
+        raise RuntimeError(
+            "Install the optional 'service' dependency to run the ecosystem API"
+        ) from exc
+
+    chosen_settings = settings or ServiceSettings.from_env()
+
+    class GenerateTopicRequest(BaseModel):
+        additional_instructions: str = Field(default="", max_length=8000)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        app.state.bridge = bridge_override or build_generation_bridge(chosen_settings)
+        app.state.semaphore = asyncio.Semaphore(chosen_settings.max_concurrent_requests)
+        yield
+
+    app = FastAPI(
+        title="Agent Ecosystem Private Service",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+
+    @app.get("/health")
+    async def health():
+        return {"status": "ok"}
+
+    @app.post("/v1/notes/{note_id}/topics/{topic_id}/generate")
+    async def generate_topic(
+        note_id: int,
+        topic_id: int,
+        payload: GenerateTopicRequest,
+        authorization: str | None = Header(default=None),
+        x_agent_service_token: str | None = Header(default=None),
+    ):
+        if not x_agent_service_token or not hmac.compare_digest(
+            x_agent_service_token, chosen_settings.service_token
+        ):
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        if not authorization or not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=401, detail="User authentication is required")
+        user_token = authorization[7:].strip()
+        if not user_token or " " in user_token:
+            raise HTTPException(status_code=401, detail="User authentication is required")
+
+        try:
+            async with app.state.semaphore:
+                result = await asyncio.wait_for(
+                    app.state.bridge.generate_topic(
+                        note_id=note_id,
+                        topic_id=topic_id,
+                        access_token=user_token,
+                        additional_instructions=payload.additional_instructions,
+                    ),
+                    timeout=chosen_settings.task_timeout_seconds,
+                )
+            return result
+        except asyncio.TimeoutError as exc:
+            raise HTTPException(status_code=504, detail="Generation timed out") from exc
+        except NotesMakerAPIError as exc:
+            status = exc.status_code if exc.status_code in {401, 403, 404, 409, 422} else 502
+            raise HTTPException(status_code=status, detail="NOTES-MAKER API request failed") from exc
+        except NotesMakerGenerationError as exc:
+            raise HTTPException(status_code=502, detail="Generation failed") from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail="Generation service failed") from exc
+
+    return app
