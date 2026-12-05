@@ -58,6 +58,10 @@ tool grants. Reconcile ambiguous external side effects before explicitly
 resubmitting such work. Existing checkpoint databases are upgraded with the
 nullable role column when opened.
 
+Parent resumes acquire an atomic, expiring SQLite lease so two runtime
+instances cannot dispatch the same parent concurrently. Only the lease owner can
+release it; an expired lease can be reclaimed after a crashed process.
+
 ## Optional LangGraph orchestration
 
 Install `python -m pip install -e ".[langgraph]"`, then use
