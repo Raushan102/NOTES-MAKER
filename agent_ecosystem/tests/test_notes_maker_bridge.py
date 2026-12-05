@@ -119,3 +119,23 @@ async def test_bridge_rejects_topic_version_drift_before_running_agents():
         )
     assert not called
     assert api.saved == []
+
+
+@pytest.mark.asyncio
+async def test_bridge_applies_only_trusted_task_level_tool_grants():
+    api = FakeAPI()
+    seen = {}
+
+    async def task_runner(task):
+        seen["allowed_tools"] = task.allowed_tools
+        return {"content": {"sections": []}}
+
+    bridge = NotesMakerGenerationBridge(
+        api=api,
+        task_runner=task_runner,
+        allowed_tools=frozenset({"research.browser_render"}),
+    )
+    await bridge.generate_topic(
+        note_id=3, topic_id=9, access_token="token",
+    )
+    assert seen["allowed_tools"] == frozenset({"research.browser_render"})
