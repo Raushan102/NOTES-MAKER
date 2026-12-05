@@ -329,8 +329,6 @@ def submit_practice_test(
         by_topic.setdefault(question["topic_id"], []).append((index, result))
 
     performance: list[dict[str, Any]] = []
-    weak_topics: list[dict[str, Any]] = []
-    mastered_topics: list[dict[str, Any]] = []
     for topic_id, entries in by_topic.items():
         topic = db.scalar(
             select(NoteTopic).where(
@@ -392,10 +390,6 @@ def submit_practice_test(
             "is_mastered": row.is_mastered,
         }
         performance.append(item)
-        if row.is_weak:
-            weak_topics.append({"topic_id": topic.id, "title": topic.title})
-        if row.is_mastered:
-            mastered_topics.append({"topic_id": topic.id, "title": topic.title})
 
     test.answers = payload.answers
     test.results = results
