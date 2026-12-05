@@ -100,6 +100,7 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
 
 class GenerateTopicRequest(BaseModel):
     additional_instructions: str = Field(default="", max_length=8000)
+    expected_content_version: int = Field(ge=0)
 
 
 def create_app(
@@ -157,6 +158,7 @@ def create_app(
                         topic_id=topic_id,
                         access_token=user_token,
                         additional_instructions=payload.additional_instructions,
+                        expected_content_version=payload.expected_content_version,
                     ),
                     timeout=chosen_settings.task_timeout_seconds,
                 )
