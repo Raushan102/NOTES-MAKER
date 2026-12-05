@@ -146,7 +146,7 @@ class NotesMakerAPIClient:
         payload = {
             "expected_version": expected_version,
             "content": content,
-            "change_source": "agent_ecosystem",
+            "change_source": "assistant",
             "change_summary": change_summary,
         }
         return await self._request(
