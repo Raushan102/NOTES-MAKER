@@ -160,11 +160,20 @@ class MasterOrchestrator:
                             recoverable=FailureKind(item["kind"]) in self._TRANSIENT_FAILURES,
                         ))
                 else:
+                    message = safe_error_message(exc)
+                    action = self._suggest_recovery(kind)
+                    assignment.task.errors.append({
+                        "component": assignment.role,
+                        "kind": kind.value,
+                        "message": message,
+                        "recovery_action": action,
+                    })
+                    self._checkpoint(assignment.task)
                     failures.append(FailureAttempt(
                         component=assignment.role,
                         kind=kind,
-                        message=safe_error_message(exc),
-                        recovery_action=self._suggest_recovery(kind),
+                        message=message,
+                        recovery_action=action,
                         recoverable=kind in self._TRANSIENT_FAILURES,
                     ))
 
