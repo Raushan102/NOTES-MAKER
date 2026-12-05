@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_user
 from app.db import get_user_db
 from app.models import UserNote
-from app.services import learning
 from app.services.note_quiz_keys import restore_quiz_questions
 from app.services.note_learning_metrics import refresh_topic_performance
 from app.note_models import (
