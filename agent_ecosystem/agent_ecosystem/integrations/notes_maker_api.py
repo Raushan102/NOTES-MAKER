@@ -117,8 +117,24 @@ class NotesMakerAPIClient:
             raise NotesMakerAPIError("NOTES-MAKER API request failed") from exc
 
     async def get_note(self, note_id: int, *, access_token: str) -> dict:
+        """Return normalized note metadata from the existing owned-structure API.
+
+        NOTES-MAKER intentionally exposes note metadata through
+        GET /notes/{id}/structure; there is no standalone GET /notes/{id}
+        endpoint. Keep the bridge's normalized note shape at this boundary.
+        """
         self._validate_id(note_id, "note_id")
-        return await self._request("GET", f"/notes/{note_id}", access_token=access_token)
+        structure = await self.get_structure(note_id, access_token=access_token)
+        if not isinstance(structure, dict) or structure.get("note_id") != note_id:
+            raise NotesMakerAPIError("NOTES-MAKER returned an invalid note structure")
+        return {
+            "id": note_id,
+            "title": structure.get("title"),
+            "note_data": {
+                "metadata": structure.get("metadata", {}),
+                "instructions": structure.get("instructions", {}),
+            },
+        }
 
     async def get_structure(self, note_id: int, *, access_token: str) -> dict:
         self._validate_id(note_id, "note_id")
