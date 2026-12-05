@@ -100,7 +100,6 @@ def init_db() -> None:
             "note_chat_messages",
             "note_practice_tests",
             "note_remedial_quiz_attempts",
-            "note_dost_edit_proposals",
         }
         legacy_tables = [
             table for table in Base.metadata.sorted_tables
@@ -114,9 +113,9 @@ def init_db() -> None:
         existing_tables = set(inspect(engine).get_table_names(schema="public"))
         missing_tables = sorted(required_tables - existing_tables)
         existing_private_tables = set(inspect(engine).get_table_names(schema="private"))
-        if "note_topic_quiz_answer_keys" not in existing_private_tables:
+        if not {"note_topic_quiz_answer_keys", "note_dost_edit_proposals"}.issubset(existing_private_tables):
             raise RuntimeError(
-                "The Supabase private schema is missing note_topic_quiz_answer_keys. "
+                "The Supabase private schema is missing a required private note table. "
                 "Apply migrations 009_private_note_quiz_answer_keys.sql and 012_force_private_note_rls.sql."
             )
         if missing_tables:
