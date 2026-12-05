@@ -118,6 +118,7 @@ class BaseAgent:
                     role_tools=self.allowed_tools,
                     task_tools=task.allowed_tools,
                     task_id=task.task_id,
+                    parent_task_id=task.parent_task_id,
                 ),
             )
             result_text = json.dumps(result, ensure_ascii=False, default=str)
