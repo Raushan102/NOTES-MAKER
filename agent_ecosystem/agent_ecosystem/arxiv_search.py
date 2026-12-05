@@ -93,8 +93,12 @@ class ArxivSearchProvider:
 
         results: list[SearchResult] = []
         for entry in root.findall(f"{ATOM_NS}entry"):
-            title = " ".join((entry.findtext(f"{ATOM_NS}title") or "").split())
-            summary = " ".join((entry.findtext(f"{ATOM_NS}summary") or "").split())
+            title_node = entry.find(f"{ATOM_NS}title")
+            summary_node = entry.find(f"{ATOM_NS}summary")
+            # Atom text constructs may contain nested XHTML; findtext() only
+            # returns the leading .text segment and silently truncates it.
+            title = " ".join("".join(title_node.itertext()).split()) if title_node is not None else ""
+            summary = " ".join("".join(summary_node.itertext()).split()) if summary_node is not None else ""
             if not title:
                 continue
             published = entry.findtext(f"{ATOM_NS}published")
