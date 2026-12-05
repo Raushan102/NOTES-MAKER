@@ -210,7 +210,7 @@ The backend's existing owner-scoped generation job, status endpoint, and SSE eve
 
 Install `python -m pip install -e ".[research-browser]"` and then `python -m playwright install chromium`. `PlaywrightBrowserRenderer` renders a page while routing every HTTP(S) request through `BrowserNetworkGateway`, which reuses the research domain allow/block policy, robots and terms checks, per-domain rate limiter, pinned single-hop fetcher, redirect-depth checks, and request/byte budgets. It blocks non-HTTP(S) requests, non-GET/HEAD methods, downloads, service workers, and WebSockets. JavaScript is disabled by default; enabling it requires a Playwright version with WebSocket interception.
 
-**Deployment requirement:** run Chromium in a dedicated sandbox/container with OS-level outbound network denied. The renderer's request interception is an application-layer control, not a substitute for a network egress firewall. Do not run untrusted pages in the main NOTES-MAKER API process. The renderer returns extracted visible text and page metadata; it does not yet perform authenticated website interactions, form submissions, or downloads.
+**Deployment requirement:** run Chromium in a dedicated sandbox/container with OS-level outbound network denied. The renderer's request interception is an application-layer control, not a substitute for a network egress firewall. Do not run untrusted pages in the main NOTES-MAKER API process. The renderer returns extracted visible text and page metadata. It supports one narrowly scoped public search interaction: fill a non-password text/search input and submit a same-origin GET form. It rejects POST forms, password fields, cross-origin form actions, arbitrary clicks, downloads, and persisted authenticated sessions. Search input is bounded and every resulting navigation/subresource still passes through the gateway.
 
 
 ### Bootstrap the master/worker runtime
@@ -258,6 +258,8 @@ Run the private service with:
 ```powershell
 uvicorn agent_ecosystem.service_app:create_app --factory --host 127.0.0.1 --port 8010
 ```
+
+The service container build and private deployment templates are in `agent_ecosystem/Dockerfile` and `agent_ecosystem/deploy/`. The image runs as a non-root user, does not bundle browser/OCR binaries, and keeps the checkpoint path separate from application data. The deployment guide requires a private ingress, HTTPS backend origin, restricted outbound destinations, and OS-level browser egress isolation.
 
 The service exposes `POST /v1/notes/{note_id}/topics/{topic_id}/generate`. It requires a positive `job_id`, the expected topic content version, both the user's NOTES-MAKER bearer token and the shared `X-Agent-Service-Token`. During execution it calls the backend's `POST /api/notes/{note_id}/generation-jobs/{job_id}/agent-progress` endpoint with the shared service token; this callback never accepts or forwards the user's bearer token. The user's token is forwarded to the authenticated NOTES-MAKER API for note/structure/topic reads and version-checked content persistence; it is not written to task input or checkpoints. The service has no public docs, no CORS configuration, and no database connection to NOTES-MAKER.
 
