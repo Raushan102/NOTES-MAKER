@@ -29,7 +29,13 @@ class FakeAPI:
 
     async def get_structure(self, note_id, *, access_token):
         self.tokens.append(access_token)
-        return {"units": [{"title": "Unit 1", "topics": [{"id": 9, "title": "DDA"}]}]}
+        return {
+            "note_id": note_id,
+            "title": "Computer Graphics",
+            "metadata": {"subject": "Computer Graphics", "language": "en"},
+            "instructions": {"language": "English", "diagram_style": "animated SVG"},
+            "units": [{"title": "Unit 1", "topics": [{"id": 9, "title": "DDA"}]}],
+        }
 
     async def get_topic(self, note_id, topic_id, *, access_token):
         self.tokens.append(access_token)
