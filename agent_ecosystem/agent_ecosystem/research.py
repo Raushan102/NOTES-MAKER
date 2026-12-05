@@ -124,6 +124,7 @@ class ResearchSourceRegistry:
     def __init__(self) -> None:
         self._sources: dict[str, ResearchSource] = {}
         self._content_index: dict[str, str] = {}
+        self._task_sources: dict[str, set[str]] = {}
 
     def add(self, source: ResearchSource, policy: ResearchPolicy) -> ResearchSource:
         canonical = policy.authorize_url(
@@ -153,6 +154,22 @@ class ResearchSourceRegistry:
 
     def get(self, citation_id: str) -> ResearchSource:
         return self._sources[citation_id]
+
+    def associate_task(self, task_id: str, citation_id: str) -> None:
+        if not task_id or len(task_id) > 64:
+            raise ValueError("Task ID is invalid")
+        if citation_id not in self._sources:
+            raise KeyError(citation_id)
+        self._task_sources.setdefault(task_id, set()).add(citation_id)
+
+    def get_for_task(self, task_id: str, citation_id: str) -> ResearchSource:
+        if citation_id not in self._task_sources.get(task_id, set()):
+            raise KeyError(citation_id)
+        return self.get(citation_id)
+
+    def list_for_task(self, task_id: str) -> tuple[ResearchSource, ...]:
+        ids = self._task_sources.get(task_id, set())
+        return tuple(self._sources[item] for item in sorted(ids))
 
     def find_duplicate_content(self, content: str) -> ResearchSource | None:
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
