@@ -91,3 +91,26 @@ def test_crossref_provider_only_accepts_official_works_endpoint():
             fetcher=FakeFetcher(b""),
             api_url="https://example.org/works",
         )
+
+
+@pytest.mark.asyncio
+async def test_crossref_prefers_publisher_url_for_domain_filtering():
+    payload = {
+        "message": {
+            "items": [{
+                "DOI": "10.5555/journal.paper",
+                "title": ["Publisher-hosted paper"],
+                "URL": "https://journal.example.org/article/42",
+                "publisher": "Journal Example",
+            }]
+        }
+    }
+    fetcher = FakeFetcher(json.dumps(payload).encode())
+    provider = CrossrefSearchProvider(fetcher=fetcher)
+
+    results = await provider.search(SearchRequest(
+        "journal paper", domains=("journal.example.org",)
+    ))
+
+    assert len(results) == 1
+    assert results[0].url == "https://journal.example.org/article/42"
