@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, Sequence
 
+from .recovery import FailureKind, classify_failure
+
 
 @dataclass(frozen=True)
 class ModelRequest:
@@ -38,6 +40,7 @@ class ProviderConfig:
     adapter: str
     enabled: bool
     api_key_env: str | None = None
+    model_provider: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,13 @@ class RoleConfig:
 
 class ModelConfigurationError(ValueError):
     pass
+
+
+class ModelRoutingError(RuntimeError):
+    def __init__(self, role: str, attempts: list[dict[str, str]]) -> None:
+        self.role = role
+        self.attempts = attempts
+        super().__init__(f"All configured model candidates failed for role '{role}' ({len(attempts)} attempts)")
 
 
 class ModelRegistry:
@@ -89,6 +99,7 @@ class ModelRegistry:
                 adapter=value["adapter"],
                 enabled=bool(value.get("enabled", True)),
                 api_key_env=value.get("api_key_env") or None,
+                model_provider=value.get("model_provider") or None,
             )
             for name, value in raw.get("providers", {}).items()
         }
@@ -145,6 +156,8 @@ class ModelRegistry:
 
 
 class ModelRouter:
+    """Routes by logical role/capability and falls back only for recoverable failures."""
+
     def __init__(
         self,
         registry: ModelRegistry,
@@ -155,12 +168,12 @@ class ModelRouter:
         self.providers = providers
         self.unavailable_providers = unavailable_providers or set()
 
-    def resolve(self, request: ModelRequest) -> tuple[ModelConfig, ModelProvider]:
+    def candidates(self, request: ModelRequest) -> list[tuple[ModelConfig, ModelProvider]]:
         candidates = []
         for key in self.registry.candidate_keys(request.role):
             model = self.registry.models[key]
             provider_cfg = self.registry.providers[model.provider]
-            provider = self.providers.get(provider_cfg.adapter)
+            provider = self.providers.get(model.provider)
             if not model.enabled or not provider_cfg.enabled:
                 continue
             if model.provider in self.unavailable_providers or provider is None:
@@ -171,16 +184,66 @@ class ModelRouter:
                 continue
             candidates.append((model, provider))
 
+        if self.registry.prefer_low_cost:
+            tier_order = {"free": 0, "low": 1, "medium": 2, "high": 3, "unknown": 4}
+            candidates.sort(key=lambda item: tier_order.get(item[0].cost_tier, 4))
+        return candidates
+
+    def resolve(self, request: ModelRequest) -> tuple[ModelConfig, ModelProvider]:
+        candidates = self.candidates(request)
         if not candidates:
             raise ModelConfigurationError(
                 f"No enabled, available model satisfies role '{request.role}' "
                 f"and capabilities {sorted(request.required_capabilities)}"
             )
-        if self.registry.prefer_low_cost:
-            tier_order = {"free": 0, "low": 1, "medium": 2, "high": 3, "unknown": 4}
-            candidates.sort(key=lambda item: tier_order.get(item[0].cost_tier, 4))
         return candidates[0]
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
-        model, provider = self.resolve(request)
-        return await provider.generate(model.model_id, request)
+        candidates = self.candidates(request)
+        if not candidates:
+            raise ModelConfigurationError(
+                f"No enabled, available model satisfies role '{request.role}' "
+                f"and capabilities {sorted(request.required_capabilities)}"
+            )
+
+        attempts: list[dict[str, str]] = []
+        blocked_providers: set[str] = set()
+        for model, provider in candidates:
+            if model.provider in blocked_providers:
+                continue
+            try:
+                response = await provider.generate(model.model_id, request)
+                return ModelResponse(
+                    content=response.content,
+                    provider=model.provider,
+                    model_id=model.model_id,
+                    usage=response.usage,
+                    metadata={
+                        **response.metadata,
+                        "model_key": model.key,
+                        "fallback_used": bool(attempts),
+                        "attempts_before_success": len(attempts),
+                    },
+                )
+            except Exception as exc:
+                kind = classify_failure(exc)
+                attempts.append({
+                    "provider": model.provider,
+                    "model": model.model_id,
+                    "failure_kind": kind.value,
+                    "message": str(exc),
+                })
+                # Credentials cannot be fixed by retrying another model on the same account.
+                # A separately configured provider may still be tried.
+                if kind in {FailureKind.INVALID_CREDENTIALS, FailureKind.PERMISSION_DENIED}:
+                    blocked_providers.add(model.provider)
+                    continue
+                if kind not in {
+                    FailureKind.RATE_LIMIT,
+                    FailureKind.TIMEOUT,
+                    FailureKind.PROVIDER_UNAVAILABLE,
+                    FailureKind.UNKNOWN,
+                }:
+                    break
+
+        raise ModelRoutingError(request.role, attempts)
