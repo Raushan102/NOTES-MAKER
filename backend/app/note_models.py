@@ -539,6 +539,49 @@ class NoteTopicQuizAnswerKey(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class NoteRemedialQuizAttempt(Base):
+    """Server-graded attempt for one immutable remedial quiz revision."""
+
+    __tablename__ = "note_remedial_quiz_attempts"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "idempotency_key", name="uq_note_remedial_attempt_idempotency"),
+        Index("ix_note_remedial_attempt_owner_topic", "owner_id", "note_id", "topic_id", "created_at"),
+        ForeignKeyConstraint(
+            ["note_id", "owner_id"],
+            ["user_notes.id", "user_notes.owner_id"],
+            ondelete="CASCADE",
+            name="fk_note_remedial_attempt_owner_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "topic_id"],
+            ["note_topics.note_id", "note_topics.id"],
+            ondelete="CASCADE",
+            name="fk_note_remedial_attempt_topic_same_note",
+        ),
+        ForeignKeyConstraint(
+            ["topic_id", "source_content_version", "remedial_version"],
+            ["note_topic_remedial_versions.topic_id", "note_topic_remedial_versions.source_content_version", "note_topic_remedial_versions.version"],
+            ondelete="CASCADE",
+            name="fk_note_remedial_attempt_revision",
+        ),
+        CheckConstraint("score >= 0 AND score <= total_questions", name="ck_note_remedial_attempt_score"),
+        CheckConstraint("total_questions > 0", name="ck_note_remedial_attempt_total"),
+    )
+
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
+    note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
+    topic_id: Mapped[int] = mapped_column(ForeignKey("note_topics.id", ondelete="CASCADE"), index=True)
+    source_content_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    remedial_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    answers: Mapped[dict] = mapped_column(JSON, nullable=False)
+    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_questions: Mapped[int] = mapped_column(Integer, nullable=False)
+    results: Mapped[list] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class NotePracticeTest(Base):
     """A multi-topic test containing only public question snapshots and submitted results."""
 
