@@ -8,6 +8,7 @@ from pathlib import Path
 import threading
 from typing import Any, Protocol, Sequence
 
+from .health import ProviderHealth
 from .recovery import FailureKind, classify_failure, safe_error_message
 
 
@@ -194,10 +195,12 @@ class ModelRouter:
         registry: ModelRegistry | ModelRegistryStore,
         providers: dict[str, ModelProvider],
         unavailable_providers: set[str] | None = None,
+        health: ProviderHealth | None = None,
     ) -> None:
         self.registry_source = registry
         self.providers = providers
         self.unavailable_providers = unavailable_providers or set()
+        self.health = health or ProviderHealth()
 
     @property
     def registry(self) -> ModelRegistry:
@@ -214,7 +217,11 @@ class ModelRouter:
             provider = self.providers.get(model.provider)
             if not model.enabled or not provider_cfg.enabled:
                 continue
-            if model.provider in self.unavailable_providers or provider is None:
+            if (
+                model.provider in self.unavailable_providers
+                or not self.health.is_available(model.provider)
+                or provider is None
+            ):
                 continue
             if not request.required_capabilities.issubset(model.capabilities):
                 continue
@@ -251,6 +258,7 @@ class ModelRouter:
                 continue
             try:
                 response = await provider.generate(model.model_id, request)
+                self.health.record_success(model.provider)
                 return ModelResponse(
                     content=response.content,
                     provider=model.provider,
@@ -274,8 +282,11 @@ class ModelRouter:
                 # Credentials cannot be fixed by retrying another model on the same account.
                 # A separately configured provider may still be tried.
                 if kind in {FailureKind.INVALID_CREDENTIALS, FailureKind.PERMISSION_DENIED}:
+                    self.health.record_permanent_failure(model.provider)
                     blocked_providers.add(model.provider)
                     continue
+                if kind in {FailureKind.RATE_LIMIT, FailureKind.TIMEOUT, FailureKind.PROVIDER_UNAVAILABLE}:
+                    self.health.record_transient_failure(model.provider)
                 if kind not in {
                     FailureKind.RATE_LIMIT,
                     FailureKind.TIMEOUT,
