@@ -114,7 +114,7 @@ class MasterOrchestrator:
                 ]
                 # Prefer another compatible registered worker. If none exists,
                 # retry the same trusted role (still under the task's retry-safe flag).
-                current_role = replacements[0] if replacements else assignment.role
+                current_role = replacements[0] if replacements else current_role
 
         task.status = TaskStatus.FAILED
         raise RuntimeError("Worker recovery exhausted without a result")
@@ -125,8 +125,7 @@ class MasterOrchestrator:
 
         async def run_index(index: int, assignment: WorkerAssignment) -> None:
             try:
-                results[index], recovered = await self._run_one(assignment)
-                failures.extend(recovered)
+                results[index], _recovered_attempts = await self._run_one(assignment)
             except Exception as exc:
                 assignment.task.status = TaskStatus.FAILED
                 kind = classify_failure(exc)
