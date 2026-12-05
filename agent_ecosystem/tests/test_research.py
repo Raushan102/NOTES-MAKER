@@ -77,3 +77,12 @@ def test_research_registry_enforces_document_size_limit():
     )
     with pytest.raises(ResearchPolicyDenied, match="size"):
         ResearchSourceRegistry().add(source, policy)
+
+
+@pytest.mark.parametrize("url", [
+    "https://example.org:8443/private-service",
+    "http://example.org:8080/admin",
+])
+def test_research_rejects_non_standard_ports(url):
+    with pytest.raises(ResearchPolicyDenied, match="ports"):
+        canonicalize_source_url(url)
