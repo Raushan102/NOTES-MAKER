@@ -369,7 +369,7 @@ def recover_interrupted_note_generation_jobs() -> int:
             select(NoteGenerationJob).where(
                 NoteGenerationJob.status.in_(("queued", "generating")),
                 NoteGenerationJob.updated_at < utcnow() - timedelta(minutes=10),
-            )
+            ).with_for_update(skip_locked=True)
         ).all()
         for job in jobs:
             job.status = "failed"
