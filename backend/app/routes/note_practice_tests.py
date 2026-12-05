@@ -97,6 +97,16 @@ def create_practice_test(
                 raise HTTPException(status_code=409, detail="This idempotency key was already used for another test.")
             return _test_out(existing)
 
+    selected_topics = db.scalars(
+        select(NoteTopic).where(
+            NoteTopic.note_id == note_id,
+            NoteTopic.id.in_(topic_ids),
+        )
+    ).all()
+    topics_by_id = {topic.id: topic for topic in selected_topics}
+    if len(topics_by_id) != len(topic_ids):
+        raise HTTPException(status_code=404, detail="A selected topic was not found in this note.")
+
     syllabus = db.scalar(
         select(NoteSyllabusVersion)
         .where(
@@ -111,14 +121,7 @@ def create_practice_test(
 
     topics: list[NoteTopic] = []
     for topic_id in topic_ids:
-        topic = db.scalar(
-            select(NoteTopic).where(
-                NoteTopic.id == topic_id,
-                NoteTopic.note_id == note_id,
-            )
-        )
-        if topic is None:
-            raise HTTPException(status_code=404, detail="A selected topic was not found in this note.")
+        topic = topics_by_id[topic_id]
         if topic.generation_status == "archived":
             raise HTTPException(status_code=409, detail=f"Topic '{topic.title}' is archived.")
         placed = db.scalar(
