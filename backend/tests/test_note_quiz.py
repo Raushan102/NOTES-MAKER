@@ -387,10 +387,31 @@ def test_weak_topic_generates_revision_scoped_remedial_content_without_answer_le
 
     # A new source content revision can also have remedial_version=1.
     # Reusing the old idempotency key must not return the old revision's attempt.
-    topic_response = quiz_client.get(f"/api/notes/{note_id}/topics/{topic_id}")
+    version_two_questions = [
+        {
+            "stem": f"Revised question {index}",
+            "options": [
+                {
+                    "text": f"Revised choice {option}",
+                    "misunderstanding": None if option == 2 else f"Revised misconception {option}",
+                }
+                for option in range(4)
+            ],
+            "correct_index": 2,
+            "explanation": "Choice 2 is correct for this revised question.",
+            "difficulty": "easy",
+        }
+        for index in range(3)
+    ]
     updated = quiz_client.put(
         f"/api/notes/{note_id}/topics/{topic_id}/content",
-        json={"expected_version": 1, "content": topic_response.json()["content"]},
+        json={
+            "expected_version": 1,
+            "content": {
+                "notes": {"title": "Fractions revised", "sections": [], "key_points": []},
+                "questions": {"questions": version_two_questions},
+            },
+        },
     )
     assert updated.status_code == 200, updated.text
     weak_v2 = quiz_client.post(
