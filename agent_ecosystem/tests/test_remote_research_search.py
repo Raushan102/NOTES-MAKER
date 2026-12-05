@@ -86,6 +86,8 @@ async def test_remote_search_client_validates_and_bounds_results():
     result = await remote.search("agent orchestration", task_id="task-a", providers=("academic",), max_results=3)
     assert result["results"][0]["provider"] == "academic"
     assert result["provider_errors"]["reference"] == "TimeoutError"
+    evidence = await remote.fetch_evidence("task-a", (catalog.source.citation_id,))
+    assert evidence["results"][0]["content"] == "Stored abstract"
     await client.aclose()
 
 
