@@ -50,6 +50,14 @@ Configure the provider and logical `planner`, `worker`, `master`, and `verifier`
 
 The fake provider is suitable for deterministic tests only. A real-provider test should use a low-cost model, a small task, bounded worker count, and a strict spending limit.
 
+Before connecting the model to NOTES-MAKER, validate one configured logical role with the explicit one-request smoke harness:
+
+```powershell
+python -m agent_ecosystem.model_provider_smoke --config config/models.toml --role worker --confirm-provider-call
+```
+
+This sends one short prompt, uses the model selected by the configured role and router, caps output tokens, and prints the selected provider/model plus a short response preview. It requires explicit confirmation because the call may incur charges. It does not modify model configuration or application code.
+
 ## 4. Local NOTES-MAKER backend and private agent service
 
 Start the NOTES-MAKER backend with its normal local development configuration and confirm its health and authenticated API endpoints work first. Do not enable the agent feature flag yet.
