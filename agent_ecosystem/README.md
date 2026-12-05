@@ -143,3 +143,12 @@ destination IP, pin the connection to a validated public IP, enforce streaming
 size/time limits, and avoid proxy behavior that bypasses these checks. The service
 also verifies the transport's reported resolved and connected IPs as defense in
 depth. Do not expose these adapters as unrestricted agent tools.
+
+### Optional PDF text extraction
+
+Install `python -m pip install -e ".[research-pdf]"` to enable the
+`PyMuPDFExtractor`. It extracts text page-by-page and retains 1-based page
+boundaries and document metadata so later synthesis can cite individual pages.
+The extractor processes supplied bytes only; it does not download files or grant
+agents filesystem access. Scanned/image-only PDFs still require a separately
+approved OCR adapter and should not be treated as having complete text extraction.
