@@ -241,3 +241,24 @@ The default runtime also registers a separate `verifier` role. After master synt
 
 
 The example `config/research.example.toml` selects the registered provider order and sets search timeout/concurrency. Copy it to a private `research.toml` and load it with `SearchRoutingConfig.from_toml(path).build(registry)`. The config selects trusted registered providers; it cannot import Python modules or construct arbitrary network clients.
+
+
+## Private NOTES-MAKER ecosystem service
+
+Install `python -m pip install -e ".[service,notes-api,langchain,langgraph]"`. Configure a production `models.toml` with real provider adapters and logical `planner`, `worker`, `master`, and `verifier` roles. Set these environment variables:
+
+- `AGENT_ECOSYSTEM_MODEL_CONFIG`: trusted model registry TOML path.
+- `NOTES_MAKER_API_BASE_URL`: NOTES-MAKER API origin (HTTPS; no path prefix).
+- `AGENT_ECOSYSTEM_SERVICE_TOKEN`: a random secret of at least 32 characters shared with the trusted application proxy.
+- `AGENT_ECOSYSTEM_CHECKPOINT_DB`: private runtime checkpoint SQLite path.
+- `AGENT_ECOSYSTEM_MAX_WORKERS`, `AGENT_ECOSYSTEM_MAX_SUBTASKS`, `AGENT_ECOSYSTEM_MAX_VERIFICATION_ROUNDS`: bounded runtime settings.
+
+Run the private service with:
+
+```powershell
+uvicorn agent_ecosystem.service_app:create_app --factory --host 127.0.0.1 --port 8010
+```
+
+The service exposes `POST /v1/notes/{note_id}/topics/{topic_id}/generate`. It requires both the user's NOTES-MAKER bearer token and the shared `X-Agent-Service-Token`. The user's token is forwarded to the authenticated NOTES-MAKER API for note/structure/topic reads and version-checked content persistence; it is not written to task input or checkpoints. The service has no public docs, no CORS configuration, and no database connection to NOTES-MAKER.
+
+**Deployment:** keep this service on a private network behind the trusted NOTES-MAKER application proxy. Do not expose it directly to the public internet. Configure proxy request timeouts to exceed the task timeout. This first service endpoint runs synchronously; although task checkpoints are durable, it does not yet provide a durable HTTP job queue or progress-event stream. The existing NOTES-MAKER background generation worker is not switched to this service until the application-side proxy/job lifecycle is added and tested.
