@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    BigInteger, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint,
+    BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint,
     Index, Integer, JSON, String, Text, UniqueConstraint, Uuid, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
