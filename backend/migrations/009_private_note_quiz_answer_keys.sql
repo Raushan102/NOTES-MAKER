@@ -91,13 +91,13 @@ SELECT
                     )
                 ) ORDER BY q.ordinality
             )
-            FROM jsonb_array_elements(c.content#>'{questions,questions}') WITH ORDINALITY AS q(value, ordinality)
+            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(c.content#>'{questions,questions}') = 'array' THEN c.content#>'{questions,questions}' ELSE '[]'::jsonb END) WITH ORDINALITY AS q(value, ordinality)
         )
     )
 FROM public.note_topic_content_versions c
 JOIN public.user_notes n ON n.id = c.note_id
 WHERE jsonb_typeof(c.content#>'{questions,questions}') = 'array'
-  AND jsonb_array_length(c.content#>'{questions,questions}') > 0
+  AND jsonb_array_length(CASE WHEN jsonb_typeof(c.content#>'{questions,questions}') = 'array' THEN c.content#>'{questions,questions}' ELSE '[]'::jsonb END) > 0
   AND NOT EXISTS (
       SELECT 1 FROM private.note_topic_quiz_answer_keys k
       WHERE k.topic_id = c.topic_id
@@ -106,7 +106,7 @@ WHERE jsonb_typeof(c.content#>'{questions,questions}') = 'array'
   )
   AND EXISTS (
       SELECT 1
-      FROM jsonb_array_elements(c.content#>'{questions,questions}') q(value)
+      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(c.content#>'{questions,questions}') = 'array' THEN c.content#>'{questions,questions}' ELSE '[]'::jsonb END) q(value)
       WHERE q.value ? 'correct_index'
   )
 ON CONFLICT DO NOTHING;
@@ -135,12 +135,12 @@ SELECT
                     )
                 ) ORDER BY q.ordinality
             )
-            FROM jsonb_array_elements(r.content->'check_questions') WITH ORDINALITY AS q(value, ordinality)
+            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.content->'check_questions') = 'array' THEN r.content->'check_questions' ELSE '[]'::jsonb END) WITH ORDINALITY AS q(value, ordinality)
         )
     )
 FROM public.note_topic_remedial_versions r
 WHERE jsonb_typeof(r.content->'check_questions') = 'array'
-  AND jsonb_array_length(r.content->'check_questions') > 0
+  AND jsonb_array_length(CASE WHEN jsonb_typeof(r.content->'check_questions') = 'array' THEN r.content->'check_questions' ELSE '[]'::jsonb END) > 0
   AND NOT EXISTS (
       SELECT 1 FROM private.note_topic_quiz_answer_keys k
       WHERE k.topic_id = r.topic_id
@@ -150,7 +150,7 @@ WHERE jsonb_typeof(r.content->'check_questions') = 'array'
   )
   AND EXISTS (
       SELECT 1
-      FROM jsonb_array_elements(r.content->'check_questions') q(value)
+      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.content->'check_questions') = 'array' THEN r.content->'check_questions' ELSE '[]'::jsonb END) q(value)
       WHERE q.value ? 'correct_index'
   )
 ON CONFLICT DO NOTHING;
@@ -171,7 +171,7 @@ SET content = jsonb_set(
                 'difficulty', q.value->'difficulty'
             ) ORDER BY q.ordinality
         )
-        FROM jsonb_array_elements(c.content#>'{questions,questions}') WITH ORDINALITY AS q(value, ordinality)
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(c.content#>'{questions,questions}') = 'array' THEN c.content#>'{questions,questions}' ELSE '[]'::jsonb END) WITH ORDINALITY AS q(value, ordinality)
     ),
     true
 )
@@ -198,7 +198,7 @@ SET content = jsonb_set(
                 'difficulty', q.value->'difficulty'
             ) ORDER BY q.ordinality
         )
-        FROM jsonb_array_elements(r.content->'check_questions') WITH ORDINALITY AS q(value, ordinality)
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.content->'check_questions') = 'array' THEN r.content->'check_questions' ELSE '[]'::jsonb END) WITH ORDINALITY AS q(value, ordinality)
     ),
     true
 )
