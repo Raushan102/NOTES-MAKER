@@ -98,6 +98,7 @@ def init_db() -> None:
             "note_topic_performance",
             "note_topic_remedial_versions",
             "note_chat_messages",
+            "note_practice_tests",
         }
         legacy_tables = [
             table for table in Base.metadata.sorted_tables
@@ -114,7 +115,7 @@ def init_db() -> None:
         if "note_topic_quiz_answer_keys" not in existing_private_tables:
             raise RuntimeError(
                 "The Supabase private schema is missing note_topic_quiz_answer_keys. "
-                "Apply migration 009_private_note_quiz_answer_keys.sql."
+                "Apply migrations 009_private_note_quiz_answer_keys.sql and 010_note_practice_tests.sql."
             )
         if missing_tables:
             names = ", ".join(missing_tables)
@@ -127,10 +128,10 @@ def init_db() -> None:
             migration_version = connection.execute(
                 text("SELECT COALESCE(MAX(version), 0) FROM public.note_schema_migrations")
             ).scalar_one()
-        if migration_version < 9:
+        if migration_version < 10:
             raise RuntimeError(
                 "The Supabase structured-notes schema is outdated. "
-                "Apply migrations 001 through 009 before starting this backend version."
+                "Apply migrations 001 through 010 before starting this backend version."
             )
 
     add_missing_columns(engine)
