@@ -88,7 +88,9 @@ def update_note(
     db: Session = Depends(get_user_db),
 ) -> UserNoteOut:
     row = db.scalar(
-        select(UserNote).where(UserNote.id == note_id, UserNote.owner_id == user["id"])
+        select(UserNote)
+        .where(UserNote.id == note_id, UserNote.owner_id == user["id"])
+        .with_for_update()
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Note not found.")
