@@ -16,6 +16,7 @@ RUN python -m pip install --upgrade pip \
     && python -m pip install -e ".[research-http,service]" \
     && useradd --create-home --uid 10003 gatewayuser \
     && mkdir -p /var/lib/agent-ecosystem \
+    && chmod 700 /var/lib/agent-ecosystem \
     && chown -R gatewayuser:gatewayuser /app /var/lib/agent-ecosystem
 
 USER 10003:10003
