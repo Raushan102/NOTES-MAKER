@@ -30,6 +30,7 @@ from .search_catalog import PolicyEnforcedSearchFetcher, SearchCatalog
 from .mediawiki_search import MediaWikiSearchProvider
 from .arxiv_search import ArxivSearchProvider
 from .crossref_search import CrossrefSearchProvider
+from .sqlite_evidence import SQLiteResearchSourceRegistry
 
 
 USER_AGENT = "NOTES-MAKER-AgentEcosystem"
@@ -136,6 +137,9 @@ class BrowserGatewaySettings:
     minimum_interval_seconds: float = 1.0
     search_max_results: int = 8
     search_timeout_seconds: float = 20.0
+    evidence_db_path: str = "/var/lib/agent-ecosystem/evidence.sqlite3"
+    evidence_max_sources: int = 100_000
+    evidence_max_content_bytes: int = 5_000_000
 
     def __post_init__(self):
         if len(self.service_token) < 32:
@@ -148,6 +152,8 @@ class BrowserGatewaySettings:
             raise ValueError("Gateway limits must be positive")
         if not 1 <= self.search_max_results <= 20 or self.search_timeout_seconds <= 0:
             raise ValueError("Research search limits are invalid")
+        if not self.evidence_db_path or self.evidence_max_sources < 1 or self.evidence_max_content_bytes < 1:
+            raise ValueError("Evidence storage configuration is invalid")
 
     @classmethod
     def from_env(cls):
@@ -168,6 +174,9 @@ class BrowserGatewaySettings:
             minimum_interval_seconds=float(os.getenv("RESEARCH_MIN_DOMAIN_INTERVAL", "1.0")),
             search_max_results=int(os.getenv("RESEARCH_SEARCH_MAX_RESULTS", "8")),
             search_timeout_seconds=float(os.getenv("RESEARCH_SEARCH_TIMEOUT_SECONDS", "20")),
+            evidence_db_path=os.getenv("RESEARCH_EVIDENCE_DB_PATH", "/var/lib/agent-ecosystem/evidence.sqlite3"),
+            evidence_max_sources=int(os.getenv("RESEARCH_EVIDENCE_MAX_SOURCES", "100000")),
+            evidence_max_content_bytes=int(os.getenv("RESEARCH_EVIDENCE_MAX_CONTENT_BYTES", "5000000")),
         )
 
 
@@ -231,10 +240,16 @@ def create_browser_gateway_service(
             max_response_bytes=min(chosen.max_resource_bytes, 2_000_000),
         ),
     }
+    evidence_registry = SQLiteResearchSourceRegistry(
+        chosen.evidence_db_path,
+        max_sources=chosen.evidence_max_sources,
+        max_content_bytes=chosen.evidence_max_content_bytes,
+    )
     catalog = SearchCatalog(
         providers=providers,
         policy=policy,
         permission_checker=acquisition.permission_checker,
+        registry=evidence_registry,
     )
     app.include_router(
         create_research_search_router(catalog, service_token=chosen.service_token)
