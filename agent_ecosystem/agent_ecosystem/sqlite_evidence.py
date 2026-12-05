@@ -22,7 +22,7 @@ from .research import (
 class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
     """Durable drop-in registry with stable citation IDs and bounded storage."""
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def __init__(
         self,
@@ -88,6 +88,20 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_evidence_content_hash "
                 "ON evidence_sources(content_sha256)"
+            )
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS evidence_task_links (
+                    task_id TEXT NOT NULL,
+                    citation_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY(task_id, citation_id),
+                    FOREIGN KEY(citation_id) REFERENCES evidence_sources(citation_id)
+                        ON DELETE CASCADE
+                )
+            """)
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_evidence_task_links_task "
+                "ON evidence_task_links(task_id, created_at)"
             )
             row = db.execute(
                 "SELECT value FROM evidence_meta WHERE key='schema_version'"
@@ -195,6 +209,43 @@ class SQLiteResearchSourceRegistry(ResearchSourceRegistry):
         if row is None:
             raise KeyError(citation_id)
         return self._decode(row)
+
+    def associate_task(self, task_id: str, citation_id: str) -> None:
+        if not isinstance(task_id, str) or not task_id or len(task_id) > 64:
+            raise ValueError("Task ID is invalid")
+        if not isinstance(citation_id, str) or len(citation_id) != 16:
+            raise ValueError("Citation ID is invalid")
+        with closing(self._connect()) as db:
+            db.execute(
+                "INSERT OR IGNORE INTO evidence_task_links(task_id,citation_id) "
+                "SELECT ?, citation_id FROM evidence_sources WHERE citation_id=?",
+                (task_id, citation_id),
+            )
+            if db.execute("SELECT changes()").fetchone()[0] == 0:
+                raise KeyError(citation_id)
+
+    def get_for_task(self, task_id: str, citation_id: str) -> ResearchSource:
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT s.* FROM evidence_sources AS s
+                INNER JOIN evidence_task_links AS t
+                    ON t.citation_id=s.citation_id
+                WHERE t.task_id=? AND t.citation_id=?
+            """, (task_id, citation_id)).fetchone()
+        if row is None:
+            raise KeyError(citation_id)
+        return self._decode(row)
+
+    def list_for_task(self, task_id: str) -> tuple[ResearchSource, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT s.* FROM evidence_sources AS s
+                INNER JOIN evidence_task_links AS t
+                    ON t.citation_id=s.citation_id
+                WHERE t.task_id=?
+                ORDER BY t.created_at, s.citation_id
+            """, (task_id,)).fetchall()
+        return tuple(self._decode(row) for row in rows)
 
     def find_duplicate_content(self, content: str) -> ResearchSource | None:
         import hashlib
