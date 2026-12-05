@@ -97,7 +97,7 @@ def init_db() -> None:
         }
         legacy_tables = [
             table for table in Base.metadata.sorted_tables
-            if table.name not in migration_owned_tables
+            if table.name not in migration_owned_tables and table.schema != "private"
         ]
         Base.metadata.create_all(bind=engine, tables=legacy_tables)
 
