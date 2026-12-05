@@ -750,7 +750,7 @@ Content-Type: application/json
 }
 ```
 
-`expected_version` is required. The backend uses an atomic version check and returns HTTP 409 if another update has already changed the topic. This is the safety mechanism intended for future DOST/MCP edits too.
+`expected_version` is required. The backend uses an atomic version check and returns HTTP 409 if another update has already changed the topic. This is the safety mechanism intended for future DOST/MCP edits too. DOST-sourced edits must also include a non-empty `change_summary`, which is stored with the authenticated editor and new content revision.
 
 ### Generate notes and quiz for a topic
 
