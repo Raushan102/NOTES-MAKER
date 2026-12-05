@@ -167,7 +167,7 @@ class PlaywrightBrowserRenderer:
         )
         if form_metadata["method"] != "get":
             raise BrowserAcquisitionError("Browser interactions permit public GET search forms only")
-        if await form_locator.locator("input").count() != 1:
+        if await form_locator.locator('input:not([type="submit"])').count() != 1:
             raise BrowserAcquisitionError(
                 "Search forms may contain only the selected text/search input"
             )
