@@ -184,11 +184,22 @@ class NotesMakerGenerationBridge:
     ) -> tuple[dict, dict, dict]:
         import asyncio
 
-        note = await self.api.get_note(note_id, access_token=access_token)
         structure, topic = await asyncio.gather(
             self.api.get_structure(note_id, access_token=access_token),
             self.api.get_topic(note_id, topic_id, access_token=access_token),
         )
-        if not all(isinstance(value, dict) for value in (note, structure, topic)):
+        if not all(isinstance(value, dict) for value in (structure, topic)):
             raise NotesMakerGenerationError("NOTES-MAKER returned an invalid context response")
+        if structure.get("note_id") != note_id:
+            raise NotesMakerGenerationError("NOTES-MAKER returned a structure outside the requested note")
+        # The existing API exposes note metadata through the owned structure
+        # endpoint, not a standalone GET /notes/{id} route.
+        note = {
+            "id": note_id,
+            "title": structure.get("title"),
+            "note_data": {
+                "metadata": structure.get("metadata", {}),
+                "instructions": structure.get("instructions", {}),
+            },
+        }
         return note, structure, topic
