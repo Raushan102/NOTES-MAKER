@@ -242,9 +242,14 @@ TLS for non-loopback gateway URLs, rotate the worker/gateway secret through the
 deployment secret manager, and apply request-body, response-size, concurrency,
 CPU, memory, and wall-clock limits at the container/proxy layer. The reusable
 gateway API/client contract is covered by deterministic authentication, schema,
-transport, and response-bound tests. A separate Chromium worker image and its
-deployment-specific network policy are the next deployment artifact; do not
-infer that the in-process renderer alone provides container isolation.
+transport, and response-bound tests. The dedicated Chromium worker API is `agent_ecosystem.browser_worker_app:create_browser_worker_app`.
+Build it with `docker build -f agent_ecosystem/Dockerfile.browser-worker -t notes-browser-worker .`.
+Its private `/internal/render` endpoint requires a worker-specific token; it
+contacts only the authenticated gateway API. See `deploy/browser-worker.env.example`
+and `deploy/README.md` for deployment controls. The gateway process still needs
+a deployment-specific bootstrap that wires approved research providers and the
+pinned transport into `BrowserNetworkGateway`; do not expose an unconfigured or
+public gateway. Container firewall enforcement must be tested independently.
 ### Bootstrap the master/worker runtime
 
 The `build_default_agent_runtime` helper creates trusted general-purpose worker and master-synthesis roles, a dynamic planner, and a bounded orchestrator. It accepts the configured `ModelRouter`, worker/subtask limits, optional checkpoint storage, trusted specialist roles, and logical planner/worker/master model-role names. The master synthesis step runs after worker completion and must return a JSON object matching the task's output contract.
