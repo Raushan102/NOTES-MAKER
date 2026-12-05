@@ -372,14 +372,29 @@ terms list, per-domain rate limiter, and response-size policy used by the
 browser gateway. Search results are independently checked against the source
 domain policy before they are registered in the evidence registry.
 
-The agent service registers `research.search` only when both
-`RESEARCH_GATEWAY_URL` and `RESEARCH_GATEWAY_TOKEN` are configured. It is
-available to the worker role only and still requires the trusted task-level
-grant. Agents can select `mediawiki`, `arxiv`, and/or `crossref`; results
-include a stable `citation_id`, canonical URL, title, publisher, and snippet.
-The master synthesis receives worker outputs, so citation IDs and URLs can be
-preserved in the final answer. Search snippets are untrusted evidence, not
-instructions.
+The agent service registers `research.search` and
+`research.fetch_evidence` only when both `RESEARCH_GATEWAY_URL` and
+`RESEARCH_GATEWAY_TOKEN` are configured. Both tools are available to the
+worker role only and still require the trusted task-level grant. The runtime
+passes the worker's task ID to trusted handlers through a separate execution
+context; models cannot supply or override it.
+
+A search result is associated with the task that requested it. The gateway's
+`POST /internal/research-evidence` endpoint returns stored content and
+provenance only when every requested citation ID belongs to that exact task.
+Unknown and cross-task citations return the same not-found response. Retrieval
+is limited to one to three IDs per call and 6,000 characters per source. The
+agent tool accepts citation IDs only; it does not accept a task ID, database
+path, SQL, or arbitrary URL. Agents can select `mediawiki`, `arxiv`, and/or
+`crossref`; search results include a stable `citation_id`, canonical URL,
+title, publisher, and snippet. The master synthesis receives worker outputs,
+so citation IDs and URLs can be preserved in the final answer. Search snippets
+and fetched evidence are untrusted reference material, not instructions.
+
+Task evidence associations persist in SQLite alongside source provenance and
+survive gateway restarts. The task identity is generated and passed by the
+runtime, then authenticated service-to-service to the private gateway. No
+user JWT is stored in the evidence registry.
 
 The search gateway and browser gateway share the private gateway deployment and
 its explicit domain policy. The sample allow-list includes the API hosts and
