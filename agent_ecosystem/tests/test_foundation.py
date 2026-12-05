@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from agent_ecosystem.agents import AgentRegistry, AgentRole
+from agent_ecosystem.health import ProviderHealth
 from agent_ecosystem.models import (
     ModelConfigurationError, ModelRegistry, ModelRequest, ModelRouter, ModelRoutingError
 )
@@ -118,3 +119,20 @@ async def test_worker_failure_returns_structured_diagnostic_without_source_mutat
 def test_failure_classifier_does_not_retry_invalid_credentials():
     error = RuntimeError("401 invalid API key")
     assert classify_failure(error) == FailureKind.INVALID_CREDENTIALS
+
+
+@pytest.mark.asyncio
+async def test_router_cools_down_unhealthy_provider_and_uses_backup():
+    registry = ModelRegistry.from_toml(CONFIG)
+    primary = FakeProvider(error=RuntimeError("503 provider unavailable"))
+    backup = FakeProvider("backup response")
+    health = ProviderHealth(cooldown_seconds=60, failures_before_cooldown=1)
+    router = ModelRouter(registry, {"fake": primary, "backup": backup}, health=health)
+
+    first = await router.generate(ModelRequest(role="general", messages=[]))
+    second = await router.generate(ModelRequest(role="general", messages=[]))
+
+    assert first.provider == "backup"
+    assert second.provider == "backup"
+    assert len(primary.calls) == 1
+    assert len(backup.calls) == 2
