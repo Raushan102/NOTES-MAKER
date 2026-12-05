@@ -16,6 +16,7 @@ from .research import canonicalize_source_url
 class ResearchSearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str = Field(min_length=2, max_length=1000)
+    task_id: str = Field(min_length=1, max_length=64)
     providers: list[str] = Field(default_factory=list, max_length=5)
     max_results: int = Field(default=8, ge=1, le=20)
 
@@ -66,6 +67,7 @@ def create_research_search_router(
                 payload.query,
                 provider_names=tuple(payload.providers) if payload.providers else None,
                 max_results=payload.max_results,
+                task_id=payload.task_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="Invalid provider selection") from exc
@@ -86,6 +88,68 @@ def create_research_search_router(
             ],
             provider_errors=response.provider_errors,
         )
+
+    class ResearchEvidenceRequest(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        task_id: str = Field(min_length=1, max_length=64)
+        citation_ids: list[str] = Field(min_length=1, max_length=3)
+
+        @field_validator("citation_ids")
+        @classmethod
+        def validate_citation_ids(cls, value: list[str]) -> list[str]:
+            if len(set(value)) != len(value):
+                raise ValueError("Citation IDs must be unique")
+            if any(len(item) != 16 or any(ch not in "0123456789abcdef" for ch in item.lower()) for item in value):
+                raise ValueError("Citation ID is invalid")
+            return value
+
+    class ResearchEvidenceItem(BaseModel):
+        citation_id: str
+        url: str
+        title: str
+        publisher: str
+        published_at: str | None
+        content: str
+        content_sha256: str
+        robots_status: str
+        terms_status: str
+        metadata: dict[str, str]
+
+    class ResearchEvidenceResponse(BaseModel):
+        results: list[ResearchEvidenceItem]
+
+    @router.post("/internal/research-evidence", response_model=ResearchEvidenceResponse)
+    async def get_evidence(
+        payload: ResearchEvidenceRequest,
+        x_research_gateway_token: str | None = Header(default=None),
+    ):
+        if not x_research_gateway_token or not hmac.compare_digest(
+            x_research_gateway_token.encode(), service_token.encode()
+        ):
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        registry = getattr(catalog, "registry", None)
+        if registry is None or not hasattr(registry, "get_for_task"):
+            raise HTTPException(status_code=503, detail="Evidence retrieval unavailable")
+        results = []
+        for citation_id in payload.citation_ids:
+            try:
+                source = registry.get_for_task(payload.task_id, citation_id)
+            except KeyError:
+                # Do not reveal whether a citation exists for another task.
+                raise HTTPException(status_code=404, detail="Evidence not found for this task")
+            results.append(ResearchEvidenceItem(
+                citation_id=source.citation_id,
+                url=source.url,
+                title=source.title,
+                publisher=source.publisher,
+                published_at=source.published_at,
+                content=source.content[:6000],
+                content_sha256=source.content_sha256,
+                robots_status=source.robots_status.value,
+                terms_status=source.terms_status.value,
+                metadata={str(k)[:80]: str(v)[:500] for k, v in list(source.metadata.items())[:20]},
+            ))
+        return ResearchEvidenceResponse(results=results)
 
     return router
 
@@ -113,6 +177,7 @@ class RemoteResearchSearchClient:
         if timeout_seconds <= 0 or max_response_bytes < 1024:
             raise ValueError("Research search client limits are invalid")
         self.url = base_url.rstrip("/") + "/internal/research-search"
+        self.evidence_url = base_url.rstrip("/") + "/internal/research-evidence"
         self.service_token = service_token
         self.timeout_seconds = timeout_seconds
         self.max_response_bytes = max_response_bytes
@@ -120,7 +185,7 @@ class RemoteResearchSearchClient:
         self._owns_client = client is None
 
     async def search(
-        self, query: str, *, providers: tuple[str, ...] = (), max_results: int = 8
+        self, query: str, *, task_id: str, providers: tuple[str, ...] = (), max_results: int = 8
     ) -> dict[str, Any]:
         if not isinstance(query, str) or not 2 <= len(query.strip()) <= 1000:
             raise ValueError("Search query must contain 2 to 1000 characters")
@@ -135,7 +200,7 @@ class RemoteResearchSearchClient:
         response = await self._client.post(
             self.url,
             headers={"X-Research-Gateway-Token": self.service_token},
-            json={"query": query.strip(), "providers": list(providers), "max_results": max_results},
+            json={"query": query.strip(), "task_id": task_id, "providers": list(providers), "max_results": max_results},
         )
         response.raise_for_status()
         if len(response.content) > self.max_response_bytes:
@@ -177,6 +242,55 @@ class RemoteResearchSearchClient:
             if isinstance(key, str) and isinstance(value, str)
         }
         return {"results": normalized, "provider_errors": errors}
+
+    async def fetch_evidence(
+        self, task_id: str, citation_ids: tuple[str, ...]
+    ) -> dict[str, Any]:
+        if not task_id or len(task_id) > 64:
+            raise ValueError("Task ID is invalid")
+        if not 1 <= len(citation_ids) <= 3 or len(set(citation_ids)) != len(citation_ids):
+            raise ValueError("Select between one and three unique citation IDs")
+        if any(len(item) != 16 or any(ch not in "0123456789abcdef" for ch in item.lower()) for item in citation_ids):
+            raise ValueError("Citation ID is invalid")
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=self.timeout_seconds, follow_redirects=False, trust_env=False
+            )
+        response = await self._client.post(
+            self.evidence_url,
+            headers={"X-Research-Gateway-Token": self.service_token},
+            json={"task_id": task_id, "citation_ids": list(citation_ids)},
+        )
+        response.raise_for_status()
+        if len(response.content) > self.max_response_bytes:
+            raise ValueError("Research evidence response exceeds its configured limit")
+        payload = response.json()
+        if not isinstance(payload, dict) or set(payload) != {"results"} or not isinstance(payload["results"], list):
+            raise ValueError("Research gateway returned malformed evidence")
+        if len(payload["results"]) != len(citation_ids):
+            raise ValueError("Research gateway returned an incomplete evidence set")
+        normalized = []
+        for item in payload["results"]:
+            required = {
+                "citation_id", "url", "title", "publisher", "published_at",
+                "content", "content_sha256", "robots_status", "terms_status", "metadata",
+            }
+            if not isinstance(item, dict) or set(item) != required:
+                raise ValueError("Research gateway returned malformed evidence")
+            if not all(isinstance(item[key], str) for key in (
+                "citation_id", "url", "title", "publisher", "content",
+                "content_sha256", "robots_status", "terms_status",
+            )):
+                raise ValueError("Research gateway returned invalid evidence fields")
+            if item["citation_id"] not in citation_ids:
+                raise ValueError("Research gateway returned evidence outside the requested set")
+            safe_url = canonicalize_source_url(item["url"])
+            if len(item["content"]) > 6000 or not isinstance(item["metadata"], dict):
+                raise ValueError("Research gateway exceeded evidence field limits")
+            normalized.append({**item, "url": safe_url, "metadata": {
+                str(k)[:80]: str(v)[:500] for k, v in list(item["metadata"].items())[:20]
+            }})
+        return {"results": normalized}
 
     async def aclose(self) -> None:
         if self._owns_client and self._client is not None:
