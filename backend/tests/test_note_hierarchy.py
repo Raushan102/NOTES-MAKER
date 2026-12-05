@@ -531,3 +531,18 @@ def test_private_topic_quiz_rejects_non_current_topic(client, monkeypatch, parse
 
     response = client.get(f"/api/notes/{note_id}/topics/{topic_id}/quiz")
     assert response.status_code == 409
+
+
+
+def test_note_content_and_reading_progress_reject_oversized_or_boolean_values():
+    from pydantic import ValidationError
+
+    from app.schemas.note_hierarchy import NoteContentUpdate, NoteReadingProgressUpdate
+
+    with pytest.raises(ValidationError):
+        NoteContentUpdate(content={"body": "x" * 100_000}, expected_version=0)
+    with pytest.raises(ValidationError):
+        NoteContentUpdate(content={}, expected_version=True)
+    with pytest.raises(ValidationError):
+        NoteReadingProgressUpdate(percentage=True)
+    assert NoteReadingProgressUpdate(percentage=100, status="completed").percentage == 100
