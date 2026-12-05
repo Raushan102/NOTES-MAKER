@@ -244,3 +244,11 @@ def test_generation_endpoint_schedules_the_persisted_job(client, monkeypatch):
     )
     assert job.status_code == 200
     assert job.json()["status"] == "queued"
+
+    repeated = client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/generate",
+        json={},
+    )
+    assert repeated.status_code == 202
+    assert repeated.json()["id"] == response.json()["id"]
+    assert scheduled == [(response.json()["id"], USER_A)]
