@@ -43,7 +43,11 @@ def _engine_options(url: str) -> dict[str, Any]:
 settings = get_settings()
 database_url = _normalize_database_url(settings.database_url)
 engine: Engine = create_engine(database_url, **_engine_options(database_url))
-SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+session_engine = (
+    engine.execution_options(schema_translate_map={"private": None})
+    if engine.dialect.name == "sqlite" else engine
+)
+SessionLocal = sessionmaker(bind=session_engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
 @event.listens_for(engine, "connect")
@@ -73,7 +77,7 @@ def init_db() -> None:
     if engine.dialect.name == "sqlite":
         # Local development and isolated tests use SQLAlchemy to create the
         # complete schema in a disposable/local database.
-        Base.metadata.create_all(bind=engine.execution_options(schema_translate_map={"private": None}))
+        Base.metadata.create_all(bind=session_engine)
     else:
         # Supabase/PostgreSQL schema changes are migration-owned. Keep the
         # legacy application tables available, but never let startup silently
