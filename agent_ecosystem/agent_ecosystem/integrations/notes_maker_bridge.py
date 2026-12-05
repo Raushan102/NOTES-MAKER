@@ -122,6 +122,7 @@ class NotesMakerGenerationBridge:
                         "section_visuals": [
                             {
                                 "type": "reference_image",
+                                "citation_id": "16-character citation_id from the research.search result",
                                 "url": "direct HTTPS image URL",
                                 "source_url": "HTTPS page where the image was found",
                                 "source_title": "source page or image title",
@@ -153,7 +154,7 @@ class NotesMakerGenerationBridge:
                         "unverified factual claims",
                     ],
                     "visual_content_policy": [
-                        "When a visual reference is useful, search Wikimedia Commons with research.search and providers=[commons_images] before considering any diagram; use only results with a direct HTTPS image URL and identified license metadata.",
+                        "When a visual reference is useful, search Wikimedia Commons with research.search and providers=[commons_images] before considering any diagram; copy citation_id and all attribution fields from the same returned result, and use only results with a direct HTTPS image URL and identified license metadata.",
                         "Prefer a suitable existing reference image from the internet when it accurately matches the required subject; preserve its source and attribution metadata where the content schema supports them.",
                         "Do not replace a matching reference image with an invented custom illustration or diagram.",
                         "If no suitable reference image is available, omit the image or clearly flag the missing visual; do not invent a replacement image without explicit user approval.",

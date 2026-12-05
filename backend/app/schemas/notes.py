@@ -123,6 +123,7 @@ class ReferenceImageVisual(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type: Literal["reference_image"]
+    citation_id: str = Field(pattern=r"^[0-9a-f]{16}$")
     url: HttpUrl
     source_url: HttpUrl
     source_title: str = Field(min_length=3, max_length=300)

@@ -42,6 +42,7 @@ def test_note_sections_accept_attributed_reference_images():
         body="This section explains the reference image and its relevance.",
         visuals=[{
             "type": "reference_image",
+            "citation_id": "0123456789abcdef",
             "url": "https://images.example.org/dda-algorithm.png",
             "source_url": "https://commons.wikimedia.org/wiki/File:DDA.png",
             "source_title": "DDA line drawing example",

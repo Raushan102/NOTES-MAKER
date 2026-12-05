@@ -16,6 +16,7 @@ def valid_content():
                     "body": "DDA is an incremental line drawing algorithm.",
                     "visuals": [{
                         "type": "reference_image",
+                        "citation_id": "0123456789abcdef",
                         "url": "https://images.example.org/dda.png",
                         "source_url": "https://commons.wikimedia.org/wiki/File:DDA.png",
                         "source_title": "DDA example",
