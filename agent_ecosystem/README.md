@@ -204,3 +204,10 @@ Install `python -m pip install -e ".[notes-api]"` to use `NotesMakerAPIClient`. 
 `NotesMakerGenerationBridge` loads the authenticated user's note, current syllabus structure, and selected topic through `NotesMakerAPIClient`; builds a structured `Task` containing the user's saved instructions; delegates generation to an injected trusted task runner; and saves the returned `content` object through the version-checked NOTES-MAKER endpoint. The bearer token is never placed in task input or checkpoints. If the topic version changes while generation is running, the API returns a conflict and the bridge does not overwrite the newer user content.
 
 The bridge is an integration primitive, not yet a replacement for NOTES-MAKER's current generation worker. The application-side job lifecycle must be switched over separately after the API contract and end-to-end behavior are verified. Existing NOTES-MAKER generation remains unchanged in this PR.
+
+
+### Policy-routed browser rendering
+
+Install `python -m pip install -e ".[research-browser]"` and then `python -m playwright install chromium`. `PlaywrightBrowserRenderer` renders a page while routing every HTTP(S) request through `BrowserNetworkGateway`, which reuses the research domain allow/block policy, robots and terms checks, per-domain rate limiter, pinned single-hop fetcher, redirect-depth checks, and request/byte budgets. It blocks non-HTTP(S) requests, non-GET/HEAD methods, downloads, service workers, and WebSockets. JavaScript is disabled by default; enabling it requires a Playwright version with WebSocket interception.
+
+**Deployment requirement:** run Chromium in a dedicated sandbox/container with OS-level outbound network denied. The renderer's request interception is an application-layer control, not a substitute for a network egress firewall. Do not run untrusted pages in the main NOTES-MAKER API process. The renderer returns extracted visible text and page metadata; it does not yet perform authenticated website interactions, form submissions, or downloads.
