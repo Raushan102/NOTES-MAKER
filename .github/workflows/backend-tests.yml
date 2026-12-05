@@ -56,7 +56,7 @@ jobs:
           CREATE SCHEMA auth;
           CREATE TABLE auth.users (id UUID PRIMARY KEY);
           CREATE FUNCTION auth.uid() RETURNS UUID
-          LANGUAGE sql STABLE AS $ SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::UUID $;
+          LANGUAGE sql STABLE AS $$ SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::UUID $$;
           SQL
       - name: Validate PostgreSQL migrations and quiz-key backfill
         env:
@@ -124,7 +124,50 @@ jobs:
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/011_note_remedial_quiz_attempts.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/012_force_private_note_rls.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
-          DO $$
+          DO $
+          DECLARE
+            missing_tables TEXT;
+          BEGIN
+            SELECT string_agg(format('%I.%I', n.nspname, c.relname), ', ')
+            INTO missing_tables
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname IN ('public', 'private')
+              AND c.relkind = 'r'
+              AND c.relname = ANY(ARRAY[
+                'user_notes', 'note_syllabus_versions', 'note_units', 'note_topics',
+                'note_topic_placements', 'note_topic_content_versions',
+                'note_reading_progress', 'note_reading_events',
+                'note_generation_jobs', 'note_generation_events', 'note_quiz_attempts',
+                'note_topic_performance', 'note_topic_remedial_versions',
+                'note_chat_messages', 'note_practice_tests',
+                'note_remedial_quiz_attempts', 'note_topic_quiz_answer_keys'
+              ])
+              AND NOT c.relforcerowsecurity;
+            IF missing_tables IS NOT NULL THEN
+              RAISE EXCEPTION 'RLS is not forced on: %', missing_tables;
+            END IF;
+          END
+          $;
+          BEGIN;
+          SET LOCAL ROLE authenticated;
+          SELECT set_config('request.jwt.claim.sub', '22222222-2222-4222-8222-222222222222', true);
+          DO $ BEGIN
+            IF EXISTS (SELECT 1 FROM public.user_notes) THEN
+              RAISE EXCEPTION 'RLS exposed another user note in transaction one';
+            END IF;
+          END $;
+          COMMIT;
+          BEGIN;
+          SET LOCAL ROLE authenticated;
+          SELECT set_config('request.jwt.claim.sub', '11111111-1111-4111-8111-111111111111', true);
+          DO $ BEGIN
+            IF (SELECT count(*) FROM public.user_notes) <> 1 THEN
+              RAISE EXCEPTION 'RLS did not restore owner visibility in transaction two';
+            END IF;
+          END $;
+          COMMIT;
+          DO $
           DECLARE
             v_topic BIGINT;
           BEGIN
