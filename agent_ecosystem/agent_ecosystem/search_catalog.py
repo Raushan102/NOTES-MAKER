@@ -115,6 +115,7 @@ class SearchCatalog:
         provider_names: tuple[str, ...] | None = None,
         max_results: int = 10,
         task_id: str | None = None,
+        parent_task_id: str | None = None,
     ) -> CatalogSearchResponse:
         request = SearchRequest(query=query, max_results=max_results)
         selected = provider_names or tuple(self.providers)
@@ -166,6 +167,8 @@ class SearchCatalog:
                         continue
                     if task_id is not None:
                         self.registry.associate_task(task_id, source.citation_id)
+                    if parent_task_id is not None:
+                        self.registry.associate_task(parent_task_id, source.citation_id)
                     seen_urls.add(canonical)
                     results.append(
                         CatalogSearchEntry(
