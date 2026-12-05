@@ -440,3 +440,37 @@ class NoteTopicRemedialVersion(Base):
     version: Mapped[int] = mapped_column(Integer)
     content: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+
+class NoteChatMessage(Base):
+    """Private Dost conversation message scoped to one note and optional topic."""
+
+    __tablename__ = "note_chat_messages"
+    __table_args__ = (
+        Index("ix_note_chat_owner_note_created", "owner_id", "note_id", "created_at"),
+        ForeignKeyConstraint(
+            ["note_id", "owner_id"],
+            ["user_notes.id", "user_notes.owner_id"],
+            ondelete="CASCADE",
+            name="fk_note_chat_owner_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "topic_id"],
+            ["note_topics.note_id", "note_topics.id"],
+            ondelete="CASCADE",
+            name="fk_note_chat_topic_same_note",
+        ),
+        CheckConstraint("role IN ('user', 'assistant')", name="ck_note_chat_role"),
+        CheckConstraint("length(text) BETWEEN 1 AND 8000", name="ck_note_chat_text_length"),
+    )
+
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
+    note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
+    topic_id: Mapped[int | None] = mapped_column(
+        ForeignKey("note_topics.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    role: Mapped[str] = mapped_column(String(20))
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
