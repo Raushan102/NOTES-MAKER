@@ -63,3 +63,29 @@ async def test_planner_rejects_too_many_subtasks_instead_of_dropping_work():
     router = ModelRouter(registry, {"fake": FakeProvider(response), "backup": FakeProvider()})
     with pytest.raises(PlanningError, match="limit is 2"):
         await DynamicPlanner(router, agents, max_subtasks=2).plan(Task("big task", {}))
+
+
+@pytest.mark.asyncio
+async def test_planner_cannot_assign_master_or_verifier_as_workers():
+    agents = AgentRegistry()
+
+    async def noop(task):
+        return task.goal
+
+    agents.register(AgentRole("worker", "ordinary worker", frozenset({"text"}), frozenset(), noop))
+    agents.register(AgentRole(
+        "master", "synthesis only", frozenset({"text"}), frozenset(), noop,
+        dispatchable=False,
+    ))
+    response = json.dumps({"summary": "invalid role", "subtasks": [
+        {"role": "master", "goal": "synthesize", "input": {}, "required_capabilities": ["text"]}
+    ]})
+    registry = ModelRegistry.from_toml(CONFIG)
+    provider = FakeProvider(response)
+    router = ModelRouter(registry, {"fake": provider, "backup": FakeProvider()})
+
+    with pytest.raises(PlanningError, match="non-dispatchable"):
+        await DynamicPlanner(router, agents).plan(Task("Generate notes", {}))
+
+    prompt = json.loads(provider.calls[0][1].messages[1]["content"])
+    assert [role["name"] for role in prompt["registered_roles"]] == ["worker"]

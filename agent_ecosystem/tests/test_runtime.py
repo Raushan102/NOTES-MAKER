@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -90,3 +91,42 @@ async def test_runtime_fails_closed_when_master_does_not_return_json():
 
     assert isinstance(result, FailureReport)
     assert root.status == TaskStatus.FAILED
+
+
+@pytest.mark.asyncio
+async def test_cancellation_marks_root_and_worker_checkpoints_cancelled():
+    agents = AgentRegistry()
+    started = asyncio.Event()
+
+    async def worker(_task):
+        started.set()
+        await asyncio.Event().wait()
+
+    class MemoryCheckpointStore:
+        def __init__(self):
+            self.tasks = {}
+
+        def save(self, task):
+            self.tasks[task.task_id] = task
+
+    store = MemoryCheckpointStore()
+    agents.register(AgentRole(
+        name="worker", description="Worker", capabilities=frozenset({"text"}),
+        allowed_tools=frozenset(), handler=worker,
+    ))
+    orchestrator = MasterOrchestrator(agents, max_workers=2, checkpoint_store=store)
+    runtime = AgentRuntime(
+        planner=FakePlanner(), orchestrator=orchestrator, agents=agents
+    )
+    root = Task(goal="Generate notes", input={"topic": "DDA"})
+
+    operation = asyncio.create_task(runtime.run(root))
+    await asyncio.wait_for(started.wait(), timeout=2)
+    operation.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await operation
+
+    assert root.status == TaskStatus.CANCELLED
+    child_tasks = [task for task in store.tasks.values() if task.parent_task_id == root.task_id]
+    assert child_tasks
+    assert all(task.status == TaskStatus.CANCELLED for task in child_tasks)
