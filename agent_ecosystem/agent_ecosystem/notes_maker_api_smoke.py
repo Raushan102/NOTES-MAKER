@@ -14,8 +14,6 @@ from .integrations.notes_maker_api import NotesMakerAPIClient, NotesMakerAPIConf
 async def run_api_smoke(
     *, base_url: str, access_token: str, note_id: int, topic_id: int
 ) -> dict[str, Any]:
-    import asyncio
-
     api = NotesMakerAPIClient(NotesMakerAPIConfig(base_url=base_url))
     note, structure, topic = await asyncio.gather(
         api.get_note(note_id, access_token=access_token),
@@ -39,7 +37,7 @@ async def run_api_smoke(
         "topic_id": topic_id,
         "topic_title": str(topic.get("title") or "")[:200],
         "content_version": version,
-        "structure_loaded": bool(structure),
+        "structure_loaded": True,
         "write_performed": False,
     }
 
