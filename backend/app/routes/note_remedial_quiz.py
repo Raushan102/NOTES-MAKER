@@ -180,11 +180,6 @@ def list_remedial_quiz_attempts(
 ) -> list[dict[str, Any]]:
     """List attempts only for this owner and this exact remedial revision."""
     _owned_note(db, note_id, user["id"])
-    topic = db.scalar(select(NoteTopic.id).where(
-        NoteTopic.id == topic_id, NoteTopic.note_id == note_id
-    ))
-    if topic is None:
-        raise HTTPException(status_code=404, detail="Topic not found.")
     topic_row = db.scalar(select(NoteTopic).where(
         NoteTopic.id == topic_id, NoteTopic.note_id == note_id
     ))
