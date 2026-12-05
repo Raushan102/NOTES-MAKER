@@ -34,6 +34,7 @@ from .runtime import build_default_agent_runtime
 from .browser_worker_client import BrowserWorkerClient
 from .policy import ToolDefinition
 from .tools import ToolExecutor
+from .research import canonicalize_source_url
 
 
 @dataclass(frozen=True)
@@ -111,10 +112,11 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
             url = arguments.get("url")
             if not isinstance(url, str) or not url.strip() or len(url) > 4096:
                 raise ValueError("research.browser_render requires a valid URL string")
-            result = await browser_client.render(url)
+            canonical_url = canonicalize_source_url(url)
+            result = await browser_client.render(canonical_url)
             return {
-                "url": url,
-                "citation_id": hashlib.sha256(url.encode("utf-8")).hexdigest()[:16],
+                "url": canonical_url,
+                "citation_id": hashlib.sha256(canonical_url.encode("utf-8")).hexdigest()[:16],
                 "text": result.text,
                 "content_type": result.content_type,
                 "metadata": result.metadata,
