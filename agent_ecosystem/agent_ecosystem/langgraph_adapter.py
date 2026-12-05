@@ -69,6 +69,7 @@ def build_langgraph_app(
     orchestrator: MasterOrchestrator,
     planner: DynamicPlanner,
     checkpointer: Any = None,
+    interrupt_before: list[str] | None = None,
 ) -> Any:
     """Build a graph with separate planning, dispatch, verification and recovery nodes."""
     try:
@@ -232,7 +233,7 @@ def build_langgraph_app(
     )
     graph.add_edge("verify", END)
     graph.add_edge("recover", END)
-    return graph.compile(checkpointer=checkpointer)
+    return graph.compile(checkpointer=checkpointer, interrupt_before=interrupt_before)
 
 
 def initial_graph_state(task: Task) -> OrchestrationState:
