@@ -53,12 +53,14 @@ class DynamicPlanner:
         model_router: ModelRouter,
         agents: AgentRegistry,
         max_subtasks: int = 7,
+        model_role: str = "planner",
     ) -> None:
         if max_subtasks < 1:
             raise ValueError("max_subtasks must be at least one")
         self.model_router = model_router
         self.agents = agents
         self.max_subtasks = max_subtasks
+        self.model_role = model_role
 
     async def plan(self, task: Task) -> ExecutionPlan:
         roles = [
@@ -84,7 +86,7 @@ class DynamicPlanner:
             "max_subtasks": self.max_subtasks,
         }
         response = await self.model_router.generate(ModelRequest(
-            role="planner",
+            role=self.model_role,
             messages=[
                 {"role": "system", "content": "You are a task planner. Return only valid JSON."},
                 {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
