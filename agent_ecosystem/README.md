@@ -152,3 +152,11 @@ boundaries and document metadata so later synthesis can cite individual pages.
 The extractor processes supplied bytes only; it does not download files or grant
 agents filesystem access. Scanned/image-only PDFs still require a separately
 approved OCR adapter and should not be treated as having complete text extraction.
+
+### HTML extraction
+
+`HTMLTextExtractor` uses Python's standard-library HTML parser to produce plain
+text, retain the document title, and omit executable or common boilerplate regions
+such as scripts, navigation, forms, and footers. It is an extractor only; fetching,
+robots/terms approval, rate limiting, and transport security remain the
+acquisition service and trusted adapter's responsibilities.
