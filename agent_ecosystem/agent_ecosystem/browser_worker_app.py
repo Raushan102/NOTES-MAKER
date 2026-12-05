@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .browser_rendering import BrowserRenderLimits, PlaywrightBrowserRenderer
 from .remote_browser_gateway import RemoteBrowserNetworkGateway
+from .request_limits import RequestBodyLimitMiddleware
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,8 @@ def create_browser_worker_app(
         openapi_url=None,
         lifespan=lifespan,
     )
+
+    app.add_middleware(RequestBodyLimitMiddleware, max_bytes=8 * 1024)
 
     @app.get("/health")
     async def health():
