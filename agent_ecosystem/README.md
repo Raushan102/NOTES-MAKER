@@ -188,3 +188,12 @@ acquisition service and trusted adapter's responsibilities.
 ### Optional OCR for scanned PDFs
 
 Install `python -m pip install -e ".[research-ocr]"` and install the Tesseract OCR binary on the host. Register `TesseractPDFOCRExtractor` after or instead of `PyMuPDFExtractor` in the trusted extractor list when scanned-page fallback is required. It preserves native text, OCRs only pages without embedded text, keeps 1-based page boundaries, and applies page-count, render-DPI, pixel-count, and per-page timeout limits. PDF bytes and rendered page images are processed in memory; no agent filesystem tool is introduced. The OCR executable is a separate system dependency and must be installed and patched by the operator.
+
+
+### Configurable search provider registry
+
+`SearchProviderRegistry` holds only provider instances created by trusted application bootstrap. `MultiSearchProvider` fans out to the configured provider order with bounded concurrency and per-provider timeouts, merges duplicate URLs, and reports provider failures separately. Add/remove/switch providers by changing trusted bootstrap configuration; models can request a research task but cannot import modules or instantiate arbitrary network clients.
+
+### Authenticated NOTES-MAKER API adapter
+
+Install `python -m pip install -e ".[notes-api]"` to use `NotesMakerAPIClient`. The caller supplies the authenticated user's short-lived bearer token for each request. The adapter supports reading the user's note, its structure and a topic, and saving generated topic content through the existing version-checked API endpoint. It rejects non-HTTPS remote API URLs, does not follow redirects, bounds request/response sizes, and does not store access tokens in checkpoints. NOTES-MAKER continues to enforce authentication, ownership, Pydantic validation, optimistic version checks, and persistence. This adapter does not yet switch the existing NOTES-MAKER generation worker over to the ecosystem; that requires the separate application-side orchestration integration and end-to-end tests.
