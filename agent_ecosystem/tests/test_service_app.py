@@ -40,14 +40,14 @@ async def test_private_service_requires_service_and_user_tokens():
             missing_service = await client.post(
                 "/v1/notes/1/topics/2/generate",
                 headers={"Authorization": "Bearer user-jwt"},
-                json={"expected_content_version": 0},
+                json={"job_id": 1, "expected_content_version": 0},
             )
             assert missing_service.status_code == 401
 
             missing_user = await client.post(
                 "/v1/notes/1/topics/2/generate",
                 headers={"X-Agent-Service-Token": "s" * 40},
-                json={"expected_content_version": 0},
+                json={"job_id": 1, "expected_content_version": 0},
             )
             assert missing_user.status_code == 401
 
@@ -59,6 +59,7 @@ async def test_private_service_requires_service_and_user_tokens():
                 },
                 json={
                     "additional_instructions": "Use simple examples",
+                    "job_id": 88,
                     "expected_content_version": 2,
                 },
             )
@@ -70,6 +71,7 @@ async def test_private_service_requires_service_and_user_tokens():
         "access_token": "user-jwt",
         "additional_instructions": "Use simple examples",
         "expected_content_version": 2,
+        "on_progress": bridge.calls[0]["on_progress"],
     }]
 
 
