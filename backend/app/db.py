@@ -88,6 +88,8 @@ def init_db() -> None:
             "note_reading_progress",
             "note_reading_events",
             "note_schema_migrations",
+            "note_generation_jobs",
+            "note_generation_events",
         }
         legacy_tables = [
             table for table in Base.metadata.sorted_tables
@@ -111,7 +113,7 @@ def init_db() -> None:
             migration_version = connection.execute(
                 text("SELECT COALESCE(MAX(version), 0) FROM public.note_schema_migrations")
             ).scalar_one()
-        if migration_version < 4:
+        if migration_version < 5:
             raise RuntimeError(
                 "The Supabase structured-notes schema is outdated. "
                 "Apply migrations 001, 002, 003 and 004 before starting this backend version."
