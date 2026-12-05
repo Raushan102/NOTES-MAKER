@@ -473,7 +473,12 @@ def schedule_note_generation_job(
     job_id: int, owner_id: str, access_token: str | None = None
 ) -> asyncio.Task[None]:
     """Schedule a persisted job; user tokens remain transient in process memory."""
-    task = asyncio.create_task(run_note_generation_job(job_id, owner_id, access_token))
+    if access_token is None:
+        task = asyncio.create_task(run_note_generation_job(job_id, owner_id))
+    else:
+        task = asyncio.create_task(
+            run_note_generation_job(job_id, owner_id, access_token)
+        )
     _GENERATION_TASKS.add(task)
     task.add_done_callback(_GENERATION_TASKS.discard)
     return task
