@@ -88,34 +88,6 @@ def create_research_search_router(
     router = APIRouter()
 
     @router.post("/internal/research-search", response_model=ResearchSearchResponse)
-    async def _post_bounded_json(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """Stream a gateway response and enforce the byte cap before buffering it."""
-        if self._client is None:
-            self._client = httpx.AsyncClient(
-                timeout=self.timeout_seconds, follow_redirects=False, trust_env=False
-            )
-        chunks: list[bytes] = []
-        total = 0
-        async with self._client.stream(
-            "POST",
-            url,
-            headers={"X-Research-Gateway-Token": self.service_token},
-            json=payload,
-        ) as response:
-            response.raise_for_status()
-            async for chunk in response.aiter_bytes():
-                total += len(chunk)
-                if total > self.max_response_bytes:
-                    raise ValueError("Research gateway response exceeds its configured limit")
-                chunks.append(chunk)
-        try:
-            decoded = json.loads(b"".join(chunks))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError("Research gateway returned invalid JSON") from exc
-        if not isinstance(decoded, dict):
-            raise ValueError("Research gateway returned an invalid response object")
-        return decoded
-
     async def search(
         payload: ResearchSearchRequest,
         x_research_gateway_token: str | None = Header(default=None),
@@ -217,6 +189,34 @@ class RemoteResearchSearchClient:
         self.max_response_bytes = max_response_bytes
         self._client = client
         self._owns_client = client is None
+
+    async def _post_bounded_json(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Stream a gateway response and enforce the byte cap before buffering it."""
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=self.timeout_seconds, follow_redirects=False, trust_env=False
+            )
+        chunks: list[bytes] = []
+        total = 0
+        async with self._client.stream(
+            "POST",
+            url,
+            headers={"X-Research-Gateway-Token": self.service_token},
+            json=payload,
+        ) as response:
+            response.raise_for_status()
+            async for chunk in response.aiter_bytes():
+                total += len(chunk)
+                if total > self.max_response_bytes:
+                    raise ValueError("Research gateway response exceeds its configured limit")
+                chunks.append(chunk)
+        try:
+            decoded = json.loads(b"".join(chunks))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("Research gateway returned invalid JSON") from exc
+        if not isinstance(decoded, dict):
+            raise ValueError("Research gateway returned an invalid response object")
+        return decoded
 
     async def search(
         self, query: str, *, task_id: str, parent_task_id: str | None = None, providers: tuple[str, ...] = (), max_results: int = 8
