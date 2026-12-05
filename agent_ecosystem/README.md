@@ -197,3 +197,10 @@ Install `python -m pip install -e ".[research-ocr]"` and install the Tesseract O
 ### Authenticated NOTES-MAKER API adapter
 
 Install `python -m pip install -e ".[notes-api]"` to use `NotesMakerAPIClient`. The caller supplies the authenticated user's short-lived bearer token for each request. The adapter supports reading the user's note, its structure and a topic, and saving generated topic content through the existing version-checked API endpoint. It rejects non-HTTPS remote API URLs, does not follow redirects, bounds request/response sizes, and does not store access tokens in checkpoints. NOTES-MAKER continues to enforce authentication, ownership, Pydantic validation, optimistic version checks, and persistence. This adapter does not yet switch the existing NOTES-MAKER generation worker over to the ecosystem; that requires the separate application-side orchestration integration and end-to-end tests.
+
+
+### NOTES-MAKER topic generation bridge
+
+`NotesMakerGenerationBridge` loads the authenticated user's note, current syllabus structure, and selected topic through `NotesMakerAPIClient`; builds a structured `Task` containing the user's saved instructions; delegates generation to an injected trusted task runner; and saves the returned `content` object through the version-checked NOTES-MAKER endpoint. The bearer token is never placed in task input or checkpoints. If the topic version changes while generation is running, the API returns a conflict and the bridge does not overwrite the newer user content.
+
+The bridge is an integration primitive, not yet a replacement for NOTES-MAKER's current generation worker. The application-side job lifecycle must be switched over separately after the API contract and end-to-end behavior are verified. Existing NOTES-MAKER generation remains unchanged in this PR.
