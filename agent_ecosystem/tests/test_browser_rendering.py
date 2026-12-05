@@ -8,6 +8,8 @@ from agent_ecosystem.acquisition import (
 from agent_ecosystem.browser_rendering import (
     BrowserNetworkGateway,
     BrowserRenderLimits,
+    BrowserSearchInteraction,
+    PlaywrightBrowserRenderer,
 )
 from agent_ecosystem.research import ResearchPolicy, ResearchPolicyDenied
 
@@ -107,3 +109,105 @@ async def test_gateway_enforces_total_request_and_byte_budgets():
     with pytest.raises(ResearchPolicyDenied, match="request-count"):
         await browser.fetch("https://example.org/second")
     assert browser.usage[0] == 2
+
+
+
+class FakeLocator:
+    def __init__(self, *, kind, page, method="get", action="https://example.org/search"):
+        self.kind = kind
+        self.page = page
+        self.method = method
+        self.action = action
+
+    async def count(self):
+        return 1 if self.kind in {"input", "submit"} else 0
+
+    async def evaluate(self, _script):
+        if self.kind == "input":
+            return {
+                "type": "search",
+                "disabled": False,
+                "readOnly": False,
+                "hasForm": True,
+            }
+        return {"method": self.method, "action": self.action}
+
+    def locator(self, selector):
+        if selector == "xpath=ancestor::form[1]":
+            return FakeLocator(
+                kind="form", page=self.page, method=self.method, action=self.action
+            )
+        if selector == 'input[type="password"]':
+            return FakeLocator(kind="password", page=self.page)
+        return FakeLocator(kind="submit", page=self.page)
+
+    async def get_attribute(self, _name):
+        return "submit"
+
+    async def fill(self, value):
+        self.page.filled = value
+
+    async def click(self):
+        self.page.clicked = True
+
+
+class FakePage:
+    url = "https://example.org/search"
+
+    def __init__(self, *, method="get", action="https://example.org/search"):
+        self.method = method
+        self.action = action
+        self.filled = None
+        self.clicked = False
+        self.waited = False
+
+    def locator(self, _selector):
+        return FakeLocator(
+            kind="input", page=self, method=self.method, action=self.action
+        )
+
+    async def wait_for_load_state(self, _state):
+        self.waited = True
+
+
+@pytest.mark.asyncio
+async def test_browser_search_interaction_allows_only_same_origin_get_text_search():
+    browser, _, _ = gateway()
+    renderer = PlaywrightBrowserRenderer(browser.acquisition)
+    page = FakePage()
+    interaction = BrowserSearchInteraction(
+        input_selector='input[type="search"]',
+        query="ERP history",
+        submit_selector='button[type="submit"]',
+    )
+
+    await renderer._submit_public_get_search(page, interaction)
+
+    assert page.filled == "ERP history"
+    assert page.clicked is True
+    assert page.waited is True
+
+
+@pytest.mark.asyncio
+async def test_browser_search_interaction_rejects_post_and_cross_origin_forms():
+    browser, _, _ = gateway()
+    renderer = PlaywrightBrowserRenderer(browser.acquisition)
+    interaction = BrowserSearchInteraction(
+        input_selector="#q",
+        query="research topic",
+        submit_selector="button",
+    )
+
+    with pytest.raises(Exception, match="GET search forms only"):
+        await renderer._submit_public_get_search(FakePage(method="post"), interaction)
+    with pytest.raises(Exception, match="same origin"):
+        await renderer._submit_public_get_search(
+            FakePage(action="https://attacker.example/search"), interaction
+        )
+
+
+def test_browser_search_interaction_bounds_user_input():
+    with pytest.raises(ValueError, match="1 to 500"):
+        BrowserSearchInteraction("input", " ", "button")
+    with pytest.raises(ValueError, match="1 to 300"):
+        BrowserSearchInteraction(" " * 301, "query", "button")
