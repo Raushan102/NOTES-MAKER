@@ -475,3 +475,55 @@ class NoteChatMessage(Base):
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
+
+
+class NoteTopicQuizAnswerKey(Base):
+    """Quiz keys stored in the non-PostgREST-exposed private schema."""
+
+    __tablename__ = "note_topic_quiz_answer_keys"
+    __table_args__ = (
+        UniqueConstraint(
+            "topic_id", "source_content_version", "quiz_type", "remedial_version",
+            name="uq_note_topic_quiz_answer_key",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "owner_id"],
+            ["user_notes.id", "user_notes.owner_id"],
+            ondelete="CASCADE",
+            name="fk_note_quiz_key_owner_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "topic_id"],
+            ["note_topics.note_id", "note_topics.id"],
+            ondelete="CASCADE",
+            name="fk_note_quiz_key_topic_same_note",
+        ),
+        ForeignKeyConstraint(
+            ["topic_id", "source_content_version"],
+            ["note_topic_content_versions.topic_id", "note_topic_content_versions.version"],
+            ondelete="CASCADE",
+            name="fk_note_quiz_key_source_revision",
+        ),
+        ForeignKeyConstraint(
+            ["topic_id", "source_content_version", "remedial_version"],
+            ["note_topic_remedial_versions.topic_id", "note_topic_remedial_versions.source_content_version", "note_topic_remedial_versions.version"],
+            ondelete="CASCADE",
+            name="fk_note_quiz_key_remedial_revision",
+        ),
+        CheckConstraint(
+            "(quiz_type = 'topic' AND remedial_version IS NULL) OR "
+            "(quiz_type = 'remedial' AND remedial_version IS NOT NULL)",
+            name="ck_note_quiz_key_type_revision",
+        ),
+        {"schema": "private"},
+    )
+
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
+    note_id: Mapped[int] = mapped_column(ID_TYPE, nullable=False, index=True)
+    topic_id: Mapped[int] = mapped_column(ID_TYPE, nullable=False, index=True)
+    source_content_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    quiz_type: Mapped[str] = mapped_column(String(20), nullable=False, default="topic")
+    remedial_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    answer_key: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
