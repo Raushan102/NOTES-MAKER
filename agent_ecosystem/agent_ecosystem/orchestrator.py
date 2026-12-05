@@ -286,6 +286,10 @@ class MasterOrchestrator:
                     name for name in self._replacement_roles(task, current_role)
                     if name not in tried_roles
                 ]
+                other_registered_roles = [
+                    role.name for role in self.agents.list_roles()
+                    if role.name != current_role
+                ]
                 recovery_plan = self.failure_intelligence.plan(
                     task,
                     exc,
@@ -305,7 +309,11 @@ class MasterOrchestrator:
                     else:
                         next_role = replacements[0]
                 elif proposed == RecoveryAction.BACKOFF_RETRY:
-                    if not task.retry_safe:
+                    # Do not repeatedly invoke a worker when other registered
+                    # roles exist but fail the task's capability/tool-grant
+                    # requirements. That is a policy mismatch, not a transient
+                    # condition that same-worker backoff can solve.
+                    if not task.retry_safe or other_registered_roles:
                         action = RecoveryAction.MANUAL_REVIEW
                 else:
                     # Chunking, repair, alternate-tool execution and model routing
