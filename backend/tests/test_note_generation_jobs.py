@@ -218,3 +218,29 @@ def test_force_generation_creates_a_new_revision_without_erasing_old_ones(client
     assert [revision.version for revision in revisions] == [1, 2]
     assert revisions[0].content["notes"]["title"] == "ERP Basics"
     assert revisions[1].content["notes"]["title"] == "ERP Basics"
+
+
+
+def test_generation_endpoint_schedules_the_persisted_job(client, monkeypatch):
+    from app.routes import note_generation
+
+    scheduled = []
+    monkeypatch.setattr(
+        note_generation,
+        "schedule_note_generation_job",
+        lambda job_id, owner_id: scheduled.append((job_id, owner_id)),
+    )
+    note_id, topic_id = create_note_with_syllabus(client, monkeypatch)
+
+    response = client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/generate",
+        json={},
+    )
+    assert response.status_code == 202
+    assert scheduled == [(response.json()["id"], USER_A)]
+
+    job = client.get(
+        f"/api/notes/{note_id}/generation-jobs/{response.json()['id']}"
+    )
+    assert job.status_code == 200
+    assert job.json()["status"] == "queued"
