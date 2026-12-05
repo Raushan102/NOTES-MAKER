@@ -65,6 +65,7 @@ def _test_out(row: NotePracticeTest) -> dict[str, Any]:
         result.update({
             "answers": row.answers,
             "score": row.score,
+            "correct": row.score,
             "percentage": round(row.score * 100 / row.total_questions, 2),
             "results": row.results,
             "performance": row.performance or [],
