@@ -528,7 +528,44 @@ def schedule_note_generation_job(
 
 
 def resume_queued_note_generation_jobs() -> int:
-    """Resume queued jobs after restart; row locking prevents duplicate workers."""
+    """Resume safe queued jobs; never replay ecosystem work without a fresh JWT."""
+    if get_settings().agent_ecosystem_enabled:
+        interrupted = 0
+        with SessionLocal() as db:
+            queued = db.scalars(
+                select(NoteGenerationJob).where(
+                    NoteGenerationJob.status == "queued"
+                ).with_for_update(skip_locked=True)
+            ).all()
+            for job in queued:
+                job.status = "failed"
+                job.stage = "failed"
+                job.error = (
+                    "The server restarted before generation began. "
+                    "Sign in again and retry this topic."
+                )
+                job.updated_at = utcnow()
+                job.completed_at = utcnow()
+                topic = db.scalar(
+                    select(NoteTopic).where(
+                        NoteTopic.id == job.topic_id,
+                        NoteTopic.note_id == job.note_id,
+                    )
+                )
+                if (
+                    topic is not None
+                    and topic.content_version == job.expected_content_version
+                    and topic.generation_status == "queued"
+                ):
+                    topic.generation_status = "needs_update" if topic.content_version else "pending"
+                    topic.generation_error = job.error
+                    topic.updated_at = utcnow()
+                _event(db, job, "failed", "failed", job.progress, job.error)
+                interrupted += 1
+            if interrupted:
+                db.commit()
+        return 0
+
     with SessionLocal() as db:
         queued = db.execute(
             select(NoteGenerationJob.id, NoteGenerationJob.owner_id).where(
