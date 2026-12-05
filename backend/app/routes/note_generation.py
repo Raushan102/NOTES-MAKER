@@ -272,7 +272,9 @@ def update_agent_generation_progress(
             raise HTTPException(status_code=422, detail="Progress stage cannot be empty.")
         previous_progress = job.progress
         next_progress = max(previous_progress, payload.progress)
-        if next_progress > previous_progress or stage != job.stage:
+        if payload.progress >= previous_progress and (
+            next_progress > previous_progress or stage != job.stage
+        ):
             from app.models import utcnow
             job.progress = next_progress
             job.stage = stage
