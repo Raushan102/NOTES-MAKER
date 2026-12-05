@@ -21,10 +21,12 @@ from app.note_models import (
     NoteTopicContentVersion,
     NoteTopicPerformance,
     NoteTopicRemedialVersion,
+    NoteTopicQuizAnswerKey,
 )
 from app.schemas.note_learning import NoteRemedialContent, NoteRemedialReview
 from app.schemas.quiz import AnswerCheckOutput
 from app.services.note_generation import ANSWER_CHECK_SYSTEM
+from app.services.note_quiz_keys import split_quiz_content
 
 router = APIRouter(prefix="/notes", tags=["private note learning"])
 
@@ -302,15 +304,30 @@ async def generate_note_topic_remedial(
             NoteTopicRemedialVersion.source_content_version == selected_version,
         )
     ) or 0
+    public_remedial, remedial_answer_key = split_quiz_content(
+        generated.model_dump(mode="json"),
+        question_field="check_questions",
+    )
     row = NoteTopicRemedialVersion(
         owner_id=user["id"],
         note_id=note_id,
         topic_id=topic_id,
         source_content_version=selected_version,
         version=latest_version + 1,
-        content=generated.model_dump(mode="json"),
+        content=public_remedial,
     )
     db.add(row)
+    db.flush()
+    if remedial_answer_key is not None:
+        db.add(NoteTopicQuizAnswerKey(
+            owner_id=user["id"],
+            note_id=note_id,
+            topic_id=topic_id,
+            source_content_version=selected_version,
+            quiz_type="remedial",
+            remedial_version=row.version,
+            answer_key=remedial_answer_key,
+        ))
     try:
         db.commit()
     except IntegrityError as exc:
