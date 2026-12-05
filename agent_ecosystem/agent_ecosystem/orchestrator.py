@@ -48,6 +48,27 @@ class MasterOrchestrator:
         self._semaphore = asyncio.Semaphore(max_workers)
 
     async def resume_task(self, parent_task_id: str) -> list[Any] | FailureReport:
+        """Resume a parent under an atomic lease to prevent concurrent dispatch."""
+        store = self.checkpoint_store
+        if (
+            store is None
+            or not hasattr(store, "acquire_resume_lease")
+            or not hasattr(store, "release_resume_lease")
+        ):
+            raise RuntimeError("Parent resume requires checkpoint storage with lease support")
+        lease_token = store.acquire_resume_lease(parent_task_id)
+        if lease_token is None:
+            return FailureReport(
+                task_id=parent_task_id,
+                summary="Parent task is already being resumed by another runtime",
+                next_steps=["Wait for the active resume lease to finish or expire before trying again."],
+            )
+        try:
+            return await self._resume_task_unleased(parent_task_id)
+        finally:
+            store.release_resume_lease(parent_task_id, lease_token)
+
+    async def _resume_task_unleased(self, parent_task_id: str) -> list[Any] | FailureReport:
         """Resume a planned parent from child checkpoints without replaying completed work.
 
         Incomplete retry-safe children may be restored and dispatched. Any child
