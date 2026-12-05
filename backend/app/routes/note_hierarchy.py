@@ -17,6 +17,7 @@ from app.db import get_user_db
 from app.llm import prompts
 from app.llm.retry import call_structured
 from app.models import UserNote, utcnow
+from app.services.note_quiz_keys import split_quiz_content
 from app.note_models import (
     NoteReadingEvent,
     NoteReadingProgress,
