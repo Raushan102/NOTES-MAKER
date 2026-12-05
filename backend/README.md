@@ -604,7 +604,7 @@ These migrations create and secure the private-note tables, associate each
 content revision with the syllabus version under which it was created, harden
 hierarchy constraints, owner-scoped generation jobs and progress events, server-graded quiz attempts, revision-specific performance, and remedial content.
 PostgreSQL startup does not create those tables automatically; it checks that
-migration level 6 has been recorded and fails closed if the required schema is missing. For
+migration level 7 has been recorded and fails closed if the required schema is missing. For
 PostgreSQL requests, the backend switches to the `authenticated` role and sets
 the verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
 
@@ -812,15 +812,16 @@ Reading progress and reading events are stored separately from generated topic c
 
 ### Database migration
 
-For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001, 002, 003, 004, 005 and 006 in order in the
+For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001, 002, 003, 004, 005, 006 and 007 in order in the
 Supabase SQL Editor. Migration 003 adds composite foreign keys that ensure
 units, topic placements, content revisions and reading progress cannot connect
 records belonging to different notes or syllabus versions. Migration 004 links
 content revisions to the syllabus version that produced them and adds unique
 position constraints for root and nested topics. Migration 005 adds durable
 owner-scoped generation jobs and replayable progress events with RLS. Migration 006
-adds owner-scoped quiz attempts and server-graded results with RLS. The backend
-checks migration level 6 before serving requests. Do not run these migrations against a live
+adds owner-scoped quiz attempts and server-graded results with RLS. Migration 007
+adds per-revision performance aggregates and separately versioned remedial content.
+The backend checks migration level 7 before serving requests. Do not run these migrations against a live
 database until the schema has been reviewed and backed up.
 
 The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend is not connected to the private-note generation API yet.
