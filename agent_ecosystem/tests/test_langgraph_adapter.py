@@ -33,7 +33,6 @@ def test_initial_langgraph_state_rejects_non_json_task_artifacts():
 def test_langgraph_adapter_reports_optional_dependency_when_missing(monkeypatch):
     import builtins
     from agent_ecosystem.langgraph_adapter import build_langgraph_app
-    from agent_ecosystem.checkpoints import SQLiteCheckpointStore
 
     original_import = builtins.__import__
 
@@ -55,6 +54,7 @@ async def test_langgraph_workflow_has_separate_plan_dispatch_verify_and_recover_
 
     from agent_ecosystem.agents import AgentRegistry, AgentRole
     from agent_ecosystem.langgraph_adapter import build_langgraph_app
+    from agent_ecosystem.checkpoints import SQLiteCheckpointStore
     from agent_ecosystem.orchestrator import MasterOrchestrator
     from agent_ecosystem.planning import ExecutionPlan, PlannedSubtask
 
@@ -73,8 +73,9 @@ async def test_langgraph_workflow_has_separate_plan_dispatch_verify_and_recover_
         def add_conditional_edges(self, source, condition, mapping):
             self.conditional_edges[source] = (condition, mapping)
 
-        def compile(self, checkpointer=None):
+        def compile(self, checkpointer=None, interrupt_before=None):
             self.checkpointer = checkpointer
+            self.interrupt_before = interrupt_before
             return self
 
     fake_graph_module = types.ModuleType("langgraph.graph")
