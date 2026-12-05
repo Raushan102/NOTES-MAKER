@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from app.db import SessionLocal
-from app.models import UserNote
+from app.models import UserNote, utcnow
 from app.note_models import (
     NoteGenerationEvent,
     NoteGenerationJob,
@@ -50,6 +52,7 @@ def test_startup_recovery_marks_interrupted_jobs_retryable():
             status="queued",
             stage="queued",
             progress=0,
+            updated_at=utcnow() - timedelta(minutes=11),
         )
         db.add(job)
         db.flush()
