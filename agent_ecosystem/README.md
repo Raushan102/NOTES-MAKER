@@ -178,3 +178,8 @@ acquisition service and trusted adapter's responsibilities.
 ### arXiv scholarly search provider
 
 `ArxivSearchProvider` implements the same `SearchProvider` contract using the public arXiv Atom API. It returns paper abstracts, canonical arXiv abstract URLs, publication timestamps, and normalized publisher metadata. The API endpoint is configurable within the approved arXiv hosts, requests are bounded, XML declarations containing DTD/entities are rejected, and parsing uses the standard-library XML parser. It uses the injected trusted fetcher (use `AiohttpPinnedFetcher` in production); it does not download PDFs or expose network access to agents. PDF acquisition remains a separate step subject to the research acquisition service's domain, robots/terms, redirect, and byte-limit checks.
+
+
+### Crossref scholarly search provider
+
+`CrossrefSearchProvider` implements the shared `SearchProvider` contract using the public Crossref Works API. It returns normalized publication titles, publisher metadata, publication dates, and DOI links. Requests and response sizes are bounded, the API host and endpoint are fixed to the official Crossref Works endpoint, and all HTTP traffic goes through the injected trusted fetcher. DOI links are references only; publisher-page acquisition remains subject to domain, robots/terms, redirect, and transport policy. The provider does not download full-text papers.
