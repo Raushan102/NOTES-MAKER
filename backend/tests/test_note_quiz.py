@@ -307,6 +307,17 @@ def test_weak_topic_generates_revision_scoped_remedial_content_without_answer_le
     assert len(body["sections"]) == 3
     assert len(body["check_questions"]) == 2
     assert all("correct_index" not in question and "explanation" not in question for question in body["check_questions"])
+    from app.db import SessionLocal
+    from app.note_models import NoteTopicQuizAnswerKey
+    with SessionLocal() as db:
+        remedial_key = db.query(NoteTopicQuizAnswerKey).filter_by(
+            note_id=note_id,
+            topic_id=topic_id,
+            source_content_version=1,
+            quiz_type="remedial",
+            remedial_version=1,
+        ).one()
+        assert remedial_key.answer_key["questions"][0]["correct_index"] == 2
     assert "Question 2" in calls[0][2]
     assert "Misconception 3" in calls[0][2]
 
