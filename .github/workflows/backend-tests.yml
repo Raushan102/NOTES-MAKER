@@ -62,13 +62,14 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: |
-          for migration in migrations/001_user_notes_rls.sql migrations/002_structured_user_notes.sql migrations/003_note_relationship_integrity.sql migrations/004_note_history_and_constraints.sql migrations/005_note_generation_jobs.sql migrations/006_note_quiz_attempts.sql migrations/007_note_topic_performance_and_remedial.sql migrations/008_note_scoped_dost_chat.sql; do
+          for migration in migrations/001_user_notes_rls.sql migrations/002_structured_user_notes.sql migrations/003_note_relationship_integrity.sql migrations/004_note_history_and_constraints.sql migrations/005_note_generation_jobs.sql migrations/006_note_quiz_attempts.sql migrations/007_note_topic_performance_and_remedial.sql migrations/008_note_scoped_dost_chat.sql migrations/009_private_note_quiz_answer_keys.sql; do
             psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$migration"
           done
-          # The additive hardening, job, quiz, performance and chat migrations are intentionally re-runnable.
+          # The additive hardening, job, quiz, performance, chat and private-key migrations are intentionally re-runnable.
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/004_note_history_and_constraints.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/005_note_generation_jobs.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/006_note_quiz_attempts.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/007_note_topic_performance_and_remedial.sql
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/008_note_scoped_dost_chat.sql
-          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/008_note_scoped_dost_chat.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/009_private_note_quiz_answer_keys.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/009_private_note_quiz_answer_keys.sql
