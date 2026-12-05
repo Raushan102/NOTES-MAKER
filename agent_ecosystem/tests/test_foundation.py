@@ -488,5 +488,5 @@ async def test_chunk_handler_dispatches_only_validated_child_assignments():
         [WorkerAssignment("reader", task)]
     )
 
-    assert result == [{"part": 1}, {"part": 2}]
+    assert result == [[{"part": 1}, {"part": 2}]]
     assert task.status == TaskStatus.COMPLETED
