@@ -147,7 +147,8 @@ async def test_catalog_registers_citations_deduplicates_and_preserves_provider()
     )
 
     response = await catalog.search(
-        "agent orchestration", provider_names=("academic", "reference"), max_results=5
+        "agent orchestration", provider_names=("academic", "reference"), max_results=5,
+        task_id="worker-a", parent_task_id="root-a",
     )
 
     assert len(response.results) == 2
@@ -157,6 +158,9 @@ async def test_catalog_registers_citations_deduplicates_and_preserves_provider()
     assert len(registry.list_sources()) == 2
     assert registry.get(response.results[0].citation_id).metadata["source_type"] == "search_result"
     assert registry.get(response.results[0].citation_id).metadata["provider"] == "academic"
+    assert len(registry.list_for_task("worker-a")) == 2
+    assert len(registry.list_for_task("root-a")) == 2
+    assert registry.list_for_task("worker-b") == ()
 
 
 @pytest.mark.asyncio
