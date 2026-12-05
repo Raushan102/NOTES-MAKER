@@ -7,6 +7,8 @@ or grant itself network access.
 from __future__ import annotations
 
 import asyncio
+import tomllib
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Mapping
 
@@ -122,3 +124,40 @@ class MultiSearchProvider:
         """SearchProvider-compatible convenience method; failures are isolated."""
         result = await self.search_detailed(request)
         return result.results
+
+
+@dataclass(frozen=True)
+class SearchRoutingConfig:
+    provider_order: tuple[str, ...]
+    timeout_seconds: float = 20.0
+    max_concurrency: int = 4
+
+    def __post_init__(self) -> None:
+        if not self.provider_order:
+            raise SearchProviderConfigurationError("At least one search provider must be configured")
+        if self.timeout_seconds <= 0 or self.max_concurrency < 1:
+            raise SearchProviderConfigurationError("Search timeout and concurrency must be positive")
+        if len(set(name.lower() for name in self.provider_order)) != len(self.provider_order):
+            raise SearchProviderConfigurationError("Search provider order cannot contain duplicates")
+
+    @classmethod
+    def from_toml(cls, path: str | Path) -> "SearchRoutingConfig":
+        with Path(path).open("rb") as stream:
+            raw = tomllib.load(stream)
+        section = raw.get("search", {})
+        providers = section.get("providers", [])
+        if not isinstance(providers, list) or any(not isinstance(item, str) for item in providers):
+            raise SearchProviderConfigurationError("search.providers must be an array of provider names")
+        return cls(
+            provider_order=tuple(providers),
+            timeout_seconds=float(section.get("timeout_seconds", 20.0)),
+            max_concurrency=int(section.get("max_concurrency", 4)),
+        )
+
+    def build(self, registry: SearchProviderRegistry) -> MultiSearchProvider:
+        return MultiSearchProvider(
+            registry=registry,
+            provider_order=self.provider_order,
+            timeout_seconds=self.timeout_seconds,
+            max_concurrency=self.max_concurrency,
+        )
