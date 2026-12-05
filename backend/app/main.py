@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 from app import __version__
 from app.config import get_settings
 from app.db import init_db
-from app.services.note_generation_jobs import recover_interrupted_note_generation_jobs
+from app.services.note_generation_jobs import (\n    recover_interrupted_note_generation_jobs,\n    resume_queued_note_generation_jobs,\n)
 from app.errors import AppError
 from app.routes import auth, chat, health, jobs, notes, syllabus, tests, topics, user_notes, note_hierarchy, note_generation
 
@@ -31,7 +31,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     init_db()
     recovered = recover_interrupted_note_generation_jobs()
     if recovered:
-        logger.warning("marked %s interrupted private note generation jobs as failed", recovered)
+        logger.warning("marked %s stale private note generation jobs as failed", recovered)
+    resumed = resume_queued_note_generation_jobs()
+    if resumed:
+        logger.info("resumed %s queued private note generation jobs", resumed)
     _load_seed_if_empty()
     yield
 
