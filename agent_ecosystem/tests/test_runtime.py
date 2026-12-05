@@ -40,7 +40,7 @@ async def test_runtime_dispatches_workers_then_master_merges_to_json_object():
     async def master(task):
         assert len(task.input["worker_results"]) == 2
         assert task.input["output_contract"] == {"content": "object"}
-        return {"content": json.dumps({"content": {"sections": [{"title": "Merged"}]}})}
+        return {"content": json.dumps({"sections": [{"title": "Merged"}]})}
 
     agents.register(AgentRole(
         name="worker", description="Worker", capabilities=frozenset({"text"}),
@@ -61,7 +61,7 @@ async def test_runtime_dispatches_workers_then_master_merges_to_json_object():
 
     result = await runtime.run(root)
 
-    assert result["content"] == {"content": {"sections": [{"title": "Merged"}]}}
+    assert result["content"] == {"sections": [{"title": "Merged"}]}
     assert root.status == TaskStatus.COMPLETED
     assert root.output["merged_result"] == result
 
