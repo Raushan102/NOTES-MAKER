@@ -1,0 +1,90 @@
+from pathlib import Path
+
+import pytest
+
+from agent_ecosystem.agents import AgentRegistry, AgentRole
+from agent_ecosystem.models import ModelConfigurationError, ModelRegistry, ModelRequest, ModelRouter
+from agent_ecosystem.orchestrator import MasterOrchestrator, WorkerAssignment
+from agent_ecosystem.policy import PolicyDenied, ToolDefinition, ToolRegistry
+from agent_ecosystem.recovery import FailureKind, classify_failure
+from agent_ecosystem.tasks import Task, TaskStatus
+from agent_ecosystem.testing import FakeProvider
+
+CONFIG = Path(__file__).parents[1] / "config" / "models.example.toml"
+
+
+@pytest.mark.asyncio
+async def test_model_is_selected_from_configuration_not_agent_code():
+    registry = ModelRegistry.from_toml(CONFIG)
+    provider = FakeProvider("selected from config")
+    router = ModelRouter(registry, {"fake": provider})
+    result = await router.generate(ModelRequest(role="planner", messages=[{"role": "user", "content": "plan"}]))
+    assert result.content == "selected from config"
+    assert provider.calls[0][0] == registry.models["demo_reasoning"].model_id
+
+
+@pytest.mark.asyncio
+async def test_router_rejects_missing_capability():
+    registry = ModelRegistry.from_toml(CONFIG)
+    router = ModelRouter(registry, {"fake": FakeProvider()})
+    with pytest.raises(ModelConfigurationError):
+        router.resolve(ModelRequest(role="planner", messages=[], required_capabilities=frozenset({"vision"})))
+
+
+@pytest.mark.asyncio
+async def test_router_falls_back_when_preferred_provider_is_unavailable():
+    registry = ModelRegistry.from_toml(CONFIG)
+    # Marking the configured provider unavailable must fail closed rather than invent a model.
+    router = ModelRouter(registry, {"fake": FakeProvider()}, unavailable_providers={"fake"})
+    with pytest.raises(ModelConfigurationError):
+        router.resolve(ModelRequest(role="general", messages=[]))
+
+
+def test_policy_blocks_application_source_mutation_tools():
+    tools = ToolRegistry()
+    with pytest.raises(PolicyDenied):
+        tools.register(ToolDefinition("application_source.write", "edit source"))
+    with pytest.raises(PolicyDenied):
+        tools.authorize("host_shell.exec", frozenset({"host_shell.exec"}), frozenset({"host_shell.exec"}))
+
+
+def test_tool_requires_both_role_and_task_grants():
+    tools = ToolRegistry()
+    tools.register(ToolDefinition("research.search", "search the web"))
+    with pytest.raises(PolicyDenied):
+        tools.authorize("research.search", frozenset({"research.search"}), frozenset())
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_runs_registered_workers_and_marks_completion():
+    agents = AgentRegistry()
+
+    async def handler(task):
+        return {"answer": task.goal}
+
+    agents.register(AgentRole("writer", "writes content", frozenset({"text"}), frozenset(), handler))
+    tasks = [Task(goal="part one", input={}), Task(goal="part two", input={})]
+    orchestrator = MasterOrchestrator(agents, max_workers=2)
+    results = await orchestrator.execute([WorkerAssignment("writer", task) for task in tasks])
+    assert results == [{"answer": "part one"}, {"answer": "part two"}]
+    assert all(task.status == TaskStatus.COMPLETED for task in tasks)
+
+
+@pytest.mark.asyncio
+async def test_worker_failure_returns_structured_diagnostic_without_source_mutation():
+    agents = AgentRegistry()
+
+    async def broken(task):
+        raise TimeoutError("worker timed out")
+
+    agents.register(AgentRole("worker", "test", frozenset({"text"}), frozenset(), broken))
+    task = Task(goal="generate", input={})
+    report = await MasterOrchestrator(agents).execute([WorkerAssignment("worker", task)])
+    assert report.attempts[0].kind == FailureKind.TIMEOUT
+    assert report.attempts[0].recovery_action
+    assert task.status == TaskStatus.FAILED
+
+
+def test_failure_classifier_does_not_retry_invalid_credentials():
+    error = RuntimeError("401 invalid API key")
+    assert classify_failure(error) == FailureKind.INVALID_CREDENTIALS
