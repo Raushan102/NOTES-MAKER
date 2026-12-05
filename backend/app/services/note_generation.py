@@ -115,14 +115,22 @@ async def generate_topic_content(context: dict[str, Any]) -> tuple[NoteGenerated
     message = _context_message(context)
     models: dict[str, str] = {}
 
-    notes = await call_structured("notes", NOTES_SYSTEM, message, Notes, used={})
-    questions = await call_structured("quiz", QUIZ_SYSTEM, message, QuestionSet, used={})
+    notes_used: dict[str, str] = {}
+    quiz_used: dict[str, str] = {}
+    review_used: dict[str, str] = {}
+    notes = await call_structured(
+        "notes", NOTES_SYSTEM, message, Notes, used=notes_used
+    )
+    questions = await call_structured(
+        "quiz", QUIZ_SYSTEM, message, QuestionSet, used=quiz_used
+    )
 
     answer_check = await call_structured(
         "review",
         ANSWER_CHECK_SYSTEM,
         _question_check_message(context, questions),
         AnswerCheckOutput,
+        used=review_used,
     )
     if len(answer_check.answers) != len(questions.questions):
         raise AIValidationError("The independent quiz check did not answer every question.")
@@ -143,18 +151,18 @@ async def generate_topic_content(context: dict[str, Any]) -> tuple[NoteGenerated
         REVIEW_SYSTEM,
         _review_message(context, notes, questions),
         NoteGenerationReview,
+        used=review_used,
     )
     if not review.notes_ok or not review.questions_ok:
         detail = "; ".join(review.issues[:6]) or "The reviewer found a quality problem."
         raise AIValidationError("Generated material did not pass review: " + detail)
 
-    # Capture model labels without leaking provider credentials.
-    from app.llm.factory import configured_model
-
+    # The retry wrapper records the model that actually answered, including
+    # a configured fallback, without exposing provider credentials.
     models = {
-        "notes": configured_model("notes"),
-        "quiz": configured_model("quiz"),
-        "review": configured_model("review"),
+        "notes": notes_used.get("model", "unknown"),
+        "quiz": quiz_used.get("model", "unknown"),
+        "review": review_used.get("model", "unknown"),
     }
     content = NoteGeneratedContent(
         notes=notes,
