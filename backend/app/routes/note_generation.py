@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
+from app.config import get_settings
 from app.db import get_user_db
 from app.models import UserNote
 from app.note_models import (
@@ -49,6 +50,7 @@ def _owned_note(db: Session, note_id: int, owner_id: str) -> UserNote:
 async def generate_note_topic(
     note_id: int,
     topic_id: int,
+    request: Request,
     response: Response,
     payload: NoteGenerationRequest | None = None,
     user: dict = Depends(get_current_user),
@@ -191,7 +193,16 @@ async def generate_note_topic(
             detail="A generation job conflicts with the current topic state. Refresh and retry.",
         ) from exc
 
-    schedule_note_generation_job(job.id, user["id"])
+    if get_settings().agent_ecosystem_enabled:
+        authorization = request.headers.get("authorization", "")
+        scheme, separator, token = authorization.partition(" ")
+        if not separator or scheme.casefold() != "bearer" or not token.strip():
+            raise HTTPException(status_code=401, detail="A valid Bearer access token is required.")
+        # The token is captured only by this in-memory task. It is never written
+        # to the job row, database events, checkpoints, or logs.
+        schedule_note_generation_job(job.id, user["id"], access_token=token.strip())
+    else:
+        schedule_note_generation_job(job.id, user["id"])
     # Yield once so the durable worker can claim the queued row before the
     # request returns; the remaining work continues in the server event loop.
     await asyncio.sleep(0)
