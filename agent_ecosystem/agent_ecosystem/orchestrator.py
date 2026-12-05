@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Sequence
@@ -504,11 +505,22 @@ class MasterOrchestrator:
             )
         return results
 
-    async def execute_task(self, task: Task, planner: Any, *, result_merger: Any = None) -> Any | FailureReport:
+    async def execute_task(
+        self, task: Task, planner: Any, *, result_merger: Any = None,
+        on_progress: Any = None,
+    ) -> Any | FailureReport:
         """Plan a root task dynamically, then execute its registered worker assignments."""
+        async def report(stage: str, percent: int) -> None:
+            if on_progress is None:
+                return
+            result = on_progress(stage, percent)
+            if inspect.isawaitable(result):
+                await result
+
         task.status = TaskStatus.RUNNING
         try:
             self._checkpoint(task)
+            await report("Planning the task", 20)
             plan = await planner.plan(task)
             assignments = [
                 WorkerAssignment(role, subtask)
@@ -523,6 +535,7 @@ class MasterOrchestrator:
             # interruption cannot lose work that was planned but not yet started.
             for assignment in assignments:
                 self._checkpoint(assignment.task)
+            await report(f"Executing {len(assignments)} planned work packages", 35)
             result = await self.execute(assignments)
             if isinstance(result, FailureReport):
                 task.status = TaskStatus.FAILED
@@ -534,6 +547,7 @@ class MasterOrchestrator:
                 } for attempt in result.attempts)
                 self._checkpoint(task)
                 return result
+            await report("Combining worker results", 72)
             merged = await result_merger(task, plan, result) if result_merger is not None else None
             task.output = {
                 "plan_summary": plan.summary,
@@ -543,6 +557,7 @@ class MasterOrchestrator:
             }
             task.status = TaskStatus.COMPLETED
             self._checkpoint(task)
+            await report("Final checks completed", 96)
             return merged if result_merger is not None else result
         except Exception as exc:
             task.status = TaskStatus.FAILED
