@@ -82,11 +82,16 @@ class BrowserWorkerClient:
             raise ValueError("Browser worker returned invalid or oversized text")
         if not isinstance(content_type, str) or len(content_type) > 200:
             raise ValueError("Browser worker returned invalid content type")
-        if not isinstance(metadata, dict) or any(
-            not isinstance(key, str) or not isinstance(value, str)
-            for key, value in metadata.items()
+        if (
+            not isinstance(metadata, dict)
+            or len(metadata) > 20
+            or any(
+                not isinstance(key, str) or len(key) > 100
+                or not isinstance(value, str) or len(value) > 1000
+                for key, value in metadata.items()
+            )
         ):
-            raise ValueError("Browser worker returned invalid metadata")
+            raise ValueError("Browser worker returned invalid or oversized metadata")
         return BrowserWorkerResult(text, content_type, metadata)
 
     async def aclose(self) -> None:
