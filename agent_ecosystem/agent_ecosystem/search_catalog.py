@@ -65,6 +65,8 @@ class PolicyEnforcedSearchFetcher:
             raise ResearchPolicyDenied(
                 "Search transport returned a response for an unexpected URL"
             )
+        if len(response.body) > max_bytes:
+            raise ResearchPolicyDenied("Search API response exceeded its request byte limit")
         self.policy.validate_document_size(len(response.body))
         return response
 
@@ -146,7 +148,7 @@ class SearchCatalog:
                                 url=canonical,
                                 title=item.title[:500],
                                 publisher=item.publisher[:300],
-                                published_at=item.published_at,
+                                published_at=item.published_at[:100] if isinstance(item.published_at, str) else None,
                                 content=item.snippet[:4000],
                                 content_type="text/plain",
                                 robots_status=robots,
