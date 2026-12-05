@@ -119,7 +119,7 @@ def init_db() -> None:
         if migration_version < 7:
             raise RuntimeError(
                 "The Supabase structured-notes schema is outdated. "
-                "Apply migrations 001, 002, 003, 004, 005 and 006 before starting this backend version."
+                "Apply migrations 001, 002, 003, 004, 005, 006 and 007 before starting this backend version."
             )
 
     add_missing_columns(engine)
