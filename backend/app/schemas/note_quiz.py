@@ -11,6 +11,7 @@ class NoteQuizAttemptCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     answers: dict[str, int] = Field(min_length=1, max_length=100)
+    content_version: int | None = Field(default=None, ge=1)
     idempotency_key: UUID | None = None
 
     @field_validator("answers")
