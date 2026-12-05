@@ -232,3 +232,91 @@ class NoteReadingEvent(Base):
     percentage: Mapped[float] = mapped_column(Float, default=0.0)
     section_id: Mapped[str | None] = mapped_column(String(180), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class NoteGenerationJob(Base):
+    """Durable generation job scoped to one owner's note and syllabus version."""
+
+    __tablename__ = "note_generation_jobs"
+    __table_args__ = (
+        UniqueConstraint("id", "owner_id", "note_id", "topic_id", name="uq_note_generation_job_identity"),
+        Index("ix_note_generation_jobs_owner_note", "owner_id", "note_id", "created_at"),
+        Index(
+            "uq_note_generation_active_topic",
+            "note_id",
+            "topic_id",
+            unique=True,
+            sqlite_where=text("status IN ('queued', 'generating')"),
+            postgresql_where=text("status IN ('queued', 'generating')"),
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "owner_id"],
+            ["user_notes.id", "user_notes.owner_id"],
+            ondelete="CASCADE",
+            name="fk_note_generation_job_owner_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "topic_id"],
+            ["note_topics.note_id", "note_topics.id"],
+            ondelete="CASCADE",
+            name="fk_note_generation_job_topic_same_note",
+        ),
+        ForeignKeyConstraint(
+            ["note_id", "syllabus_version_id"],
+            ["note_syllabus_versions.note_id", "note_syllabus_versions.id"],
+            ondelete="CASCADE",
+            name="fk_note_generation_job_syllabus_same_note",
+        ),
+        CheckConstraint(
+            "status IN ('queued', 'generating', 'completed', 'failed')",
+            name="ck_note_generation_job_status",
+        ),
+        CheckConstraint("progress >= 0 AND progress <= 100", name="ck_note_generation_job_progress"),
+    )
+
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
+    note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
+    topic_id: Mapped[int] = mapped_column(ForeignKey("note_topics.id", ondelete="CASCADE"), index=True)
+    syllabus_version_id: Mapped[int] = mapped_column(
+        ForeignKey("note_syllabus_versions.id", ondelete="CASCADE"), index=True
+    )
+    expected_content_version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    stage: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    progress: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class NoteGenerationEvent(Base):
+    """Persisted progress event for replayable, owner-scoped generation streams."""
+
+    __tablename__ = "note_generation_events"
+    __table_args__ = (
+        Index("ix_note_generation_events_job", "job_id", "id"),
+        ForeignKeyConstraint(
+            ["job_id", "owner_id", "note_id", "topic_id"],
+            [
+                "note_generation_jobs.id",
+                "note_generation_jobs.owner_id",
+                "note_generation_jobs.note_id",
+                "note_generation_jobs.topic_id",
+            ],
+            ondelete="CASCADE",
+            name="fk_note_generation_event_job_scope",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("note_generation_jobs.id", ondelete="CASCADE"), index=True)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
+    note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
+    topic_id: Mapped[int] = mapped_column(ForeignKey("note_topics.id", ondelete="CASCADE"), index=True)
+    event_type: Mapped[str] = mapped_column(String(20))
+    stage: Mapped[str] = mapped_column(String(80))
+    progress: Mapped[int] = mapped_column(Integer, default=0)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
