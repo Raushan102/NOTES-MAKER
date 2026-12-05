@@ -44,18 +44,31 @@ async def test_api_client_reads_owned_note_and_structure():
 
     def handler(request):
         paths.append(request.url.path)
-        return httpx.Response(200, json={"id": 5})
+        if request.url.path.endswith("/topics/8"):
+            return httpx.Response(200, json={
+                "note_id": 5, "topic_id": 8, "title": "DDA",
+                "generation": {"content_version": 2},
+            })
+        return httpx.Response(200, json={
+            "note_id": 5, "title": "Computer Graphics",
+            "metadata": {"subject": "Computer Graphics"},
+            "instructions": {"language": "en"},
+            "units": [],
+        })
 
     client = NotesMakerAPIClient(
         NotesMakerAPIConfig("https://notes.example.test"),
         transport=httpx.MockTransport(handler),
     )
-    await client.get_note(5, access_token="user-token")
+    note = await client.get_note(5, access_token="user-token")
     await client.get_structure(5, access_token="user-token")
     await client.get_topic(5, 8, access_token="user-token")
 
+    assert note["id"] == 5
+    assert note["title"] == "Computer Graphics"
+    assert note["note_data"]["metadata"]["subject"] == "Computer Graphics"
     assert paths == [
-        "/api/notes/5",
+        "/api/notes/5/structure",
         "/api/notes/5/structure",
         "/api/notes/5/topics/8",
     ]
