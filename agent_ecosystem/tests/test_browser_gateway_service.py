@@ -77,14 +77,16 @@ def test_gateway_requires_explicit_allowlist_and_manual_terms_approval():
 
 
 @pytest.mark.asyncio
-async def test_gateway_service_bootstraps_with_explicit_domain_and_terms_policy():
+async def test_gateway_service_bootstraps_with_explicit_domain_and_terms_policy(tmp_path):
     fetcher = FakeFetcher()
     settings = BrowserGatewaySettings(
         service_token="g" * 40,
         allowed_domains=frozenset({"example.org"}),
         terms_approved_domains=frozenset({"example.org"}),
+        evidence_db_path=str(tmp_path / "gateway" / "evidence.sqlite3"),
     )
     app = create_browser_gateway_service(settings, fetcher=fetcher)
+    assert (tmp_path / "gateway" / "evidence.sqlite3").exists()
     assert app.title == "Private Browser Network Gateway"
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://gateway") as client:
