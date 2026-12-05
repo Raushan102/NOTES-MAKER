@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime
+import ipaddress
 import re
 import xml.etree.ElementTree as ET
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
@@ -131,10 +133,31 @@ class ReferenceImageVisual(BaseModel):
 
     @field_validator("url", "source_url", "license_url")
     @classmethod
-    def require_https_attribution_urls(cls, value: HttpUrl | None) -> HttpUrl | None:
-        if value is not None and value.scheme != "https":
+    def require_public_https_attribution_urls(cls, value: HttpUrl | None) -> HttpUrl | None:
+        if value is None:
+            return value
+        if value.scheme != "https":
             raise ValueError("Reference image and attribution URLs must use HTTPS")
+        host = (urlsplit(str(value)).hostname or "").lower().rstrip(".")
+        if (
+            host in {"localhost", "localhost.localdomain"}
+            or host.endswith((".localhost", ".local", ".internal"))
+        ):
+            raise ValueError("Reference image URLs must use public hosts")
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            address = None
+        if address is not None and not address.is_global:
+            raise ValueError("Reference image URLs cannot target private or special-use IP addresses")
         return value
+
+    @field_validator("license")
+    @classmethod
+    def require_known_license_terms(cls, value: str) -> str:
+        if value.strip().casefold() in {"unknown", "unspecified", "not known"}:
+            raise ValueError("Reference image license must be identified")
+        return value.strip()
 
 
 class StaticSvgVisual(BaseModel):
