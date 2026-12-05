@@ -121,6 +121,8 @@ class ResearchSource:
 class ResearchSourceRegistry:
     """In-memory evidence registry with stable IDs and duplicate detection."""
 
+    MAX_TASK_EVIDENCE_LINKS = 500
+
     def __init__(self) -> None:
         self._sources: dict[str, ResearchSource] = {}
         self._content_index: dict[str, str] = {}
@@ -160,7 +162,10 @@ class ResearchSourceRegistry:
             raise ValueError("Task ID is invalid")
         if citation_id not in self._sources:
             raise KeyError(citation_id)
-        self._task_sources.setdefault(task_id, set()).add(citation_id)
+        linked = self._task_sources.setdefault(task_id, set())
+        if citation_id not in linked and len(linked) >= self.MAX_TASK_EVIDENCE_LINKS:
+            raise ValueError("Task evidence link limit has been reached")
+        linked.add(citation_id)
 
     def get_for_task(self, task_id: str, citation_id: str) -> ResearchSource:
         if citation_id not in self._task_sources.get(task_id, set()):
