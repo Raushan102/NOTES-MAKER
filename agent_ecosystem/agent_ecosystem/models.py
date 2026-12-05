@@ -8,7 +8,7 @@ from pathlib import Path
 import threading
 from typing import Any, Protocol, Sequence
 
-from .recovery import FailureKind, classify_failure
+from .recovery import FailureKind, classify_failure, safe_error_message
 
 
 @dataclass(frozen=True)
@@ -269,7 +269,7 @@ class ModelRouter:
                     "provider": model.provider,
                     "model": model.model_id,
                     "failure_kind": kind.value,
-                    "message": str(exc),
+                    "message": safe_error_message(exc),
                 })
                 # Credentials cannot be fixed by retrying another model on the same account.
                 # A separately configured provider may still be tried.
