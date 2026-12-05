@@ -114,9 +114,15 @@ app.include_router(note_quiz.router, prefix="/api")
 app.include_router(note_learning.router, prefix="/api")
 app.include_router(note_chat.router, prefix="/api")
 app.include_router(note_practice_tests.router, prefix="/api")
-app.include_router(syllabus.router, prefix="/api")
-app.include_router(topics.router, prefix="/api")
-app.include_router(notes.router, prefix="/api")
-app.include_router(tests.router, prefix="/api")
-app.include_router(chat.router, prefix="/api")
-app.include_router(jobs.router, prefix="/api")
+
+# The former global demo APIs use a shared STUDENT_ID and are not multi-user
+# safe. Keep them opt-in for backward compatibility; private note APIs above
+# are the default application surface.
+if get_settings().enable_legacy_demo_api:
+    logger.warning("legacy global demo APIs are enabled; use only for local compatibility testing")
+    app.include_router(syllabus.router, prefix="/api")
+    app.include_router(topics.router, prefix="/api")
+    app.include_router(notes.router, prefix="/api")
+    app.include_router(tests.router, prefix="/api")
+    app.include_router(chat.router, prefix="/api")
+    app.include_router(jobs.router, prefix="/api")
