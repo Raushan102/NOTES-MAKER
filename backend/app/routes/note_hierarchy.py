@@ -661,6 +661,141 @@ def get_note_topic(
     }
 
 
+@router.get("/{note_id}/topics/{topic_id}/lesson")
+def get_note_topic_guided_lesson(
+    note_id: int,
+    topic_id: int,
+    content_version: int | None = Query(default=None, ge=1),
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> dict[str, Any]:
+    """Build a subject-neutral guided lesson from one approved content revision.
+
+    Sections become ordered learning steps. The endpoint never invents a
+    computer-science tracer for a non-algorithm subject and never exposes
+    private quiz answer keys.
+    """
+    note = _owned_note(db, note_id, user["id"])
+    topic = db.scalar(
+        select(NoteTopic).where(
+            NoteTopic.id == topic_id,
+            NoteTopic.note_id == note_id,
+        )
+    )
+    if topic is None:
+        raise HTTPException(status_code=404, detail="Topic not found.")
+
+    if content_version is None:
+        syllabus = _latest_completed_syllabus(db, note_id)
+        if syllabus is None or topic.generation_status == "archived":
+            raise HTTPException(status_code=409, detail="This topic is not in the current syllabus.")
+        placed = db.scalar(
+            select(NoteTopicPlacement.id).where(
+                NoteTopicPlacement.note_id == note_id,
+                NoteTopicPlacement.syllabus_version_id == syllabus.id,
+                NoteTopicPlacement.topic_id == topic_id,
+            ).limit(1)
+        )
+        if placed is None:
+            raise HTTPException(status_code=409, detail="This topic is not in the current syllabus.")
+        selected_version = topic.content_version
+    else:
+        selected_version = content_version
+
+    if selected_version < 1:
+        raise HTTPException(status_code=404, detail="Lesson content not found.")
+    revision = db.scalar(
+        select(NoteTopicContentVersion).where(
+            NoteTopicContentVersion.note_id == note_id,
+            NoteTopicContentVersion.topic_id == topic_id,
+            NoteTopicContentVersion.version == selected_version,
+        )
+    )
+    if revision is None:
+        raise HTTPException(status_code=404, detail="Lesson content version not found.")
+
+    content = revision.content if isinstance(revision.content, dict) else {}
+    notes = content.get("notes")
+    notes = notes if isinstance(notes, dict) else {}
+    raw_sections = notes.get("sections")
+    if not isinstance(raw_sections, list) or not raw_sections:
+        raise HTTPException(
+            status_code=409,
+            detail="This content revision has no sections to build a guided lesson.",
+        )
+
+    steps: list[dict[str, Any]] = []
+    for index, section in enumerate(raw_sections):
+        if not isinstance(section, dict):
+            continue
+        heading = section.get("heading")
+        body = section.get("body")
+        if not isinstance(heading, str) or not heading.strip():
+            continue
+        if not isinstance(body, str) or not body.strip():
+            continue
+        section_id = f"section-{index + 1}-{_stable_key(heading)}"
+        example = section.get("example")
+        steps.append({
+            "id": section_id,
+            "position": index,
+            "heading": heading.strip(),
+            "explanation": body.strip(),
+            "example": example.strip() if isinstance(example, str) and example.strip() else None,
+        })
+    if not steps:
+        raise HTTPException(status_code=409, detail="This content revision has no valid lesson sections.")
+
+    raw_key_points = notes.get("key_points")
+    key_points = [
+        item.strip() for item in raw_key_points
+        if isinstance(item, str) and item.strip()
+    ] if isinstance(raw_key_points, list) else []
+
+    question_set = content.get("questions")
+    raw_questions = question_set.get("questions") if isinstance(question_set, dict) else None
+    questions: list[dict[str, Any]] = []
+    if isinstance(raw_questions, list):
+        for index, question in enumerate(raw_questions):
+            if not isinstance(question, dict):
+                continue
+            options = question.get("options")
+            if not isinstance(options, list) or len(options) != 4:
+                continue
+            questions.append({
+                "index": index,
+                "stem": question.get("stem"),
+                "options": [
+                    option.get("text") if isinstance(option, dict) else str(option)
+                    for option in options
+                ],
+                "difficulty": question.get("difficulty"),
+            })
+    if isinstance(raw_questions, list) and len(questions) != len(raw_questions):
+        raise HTTPException(status_code=500, detail="The saved lesson quiz is invalid.")
+
+    note_data = note.note_data if isinstance(note.note_data, dict) else {}
+    metadata = note_data.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    instructions = revision.instructions_snapshot
+    instructions = instructions if isinstance(instructions, dict) else {}
+    return {
+        "note_id": note_id,
+        "topic_id": topic_id,
+        "topic_title": topic.title,
+        "subject": metadata.get("subject") or note.title,
+        "language": instructions.get("language") or metadata.get("language") or "English",
+        "content_version": selected_version,
+        "lesson": {
+            "format": "guided_sections",
+            "title": notes.get("title") or topic.title,
+            "steps": steps,
+            "key_points": key_points,
+        },
+        "questions": questions,
+    }
+
+
 @router.get("/{note_id}/topics/{topic_id}/quiz")
 def get_note_topic_quiz(
     note_id: int,
