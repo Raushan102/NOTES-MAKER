@@ -1,0 +1,264 @@
+# Agent Ecosystem — Foundation
+
+A provider-neutral, configuration-driven multi-agent runtime. This package is deliberately separate from the NOTES-MAKER application.
+
+## Implemented foundation
+
+- TOML model registry with hot reload after validated configuration changes.
+- Capability-aware Model Router with configured fallback and per-attempt diagnostics.
+- Optional generic LangChain chat adapter; provider/model identifiers remain configuration data.
+- Dynamic model-assisted planner that chooses only trusted, registered agent roles.
+- Registered agent roles and bounded concurrent worker execution.
+- Structured task contracts and failure reports.
+- Optional SQLite checkpoint store for task inputs, status, partial outputs, and diagnostics; atomic revisions and safe restoration.
+- Optional LangGraph adapter for graph-level orchestration checkpoints.
+- Provider health cooldown primitive.
+- Deny-by-default tool grants. No host filesystem, shell, Git-write, migration, or application-source editing tools are exposed.
+- NOTES-MAKER API integration contract; no direct database access.
+
+## Quick start
+
+From this directory:
+
+```powershell
+python -m pip install -e ".[dev]"
+python -m pytest -q
+```
+
+Copy `config/models.example.toml` to a private local file such as `config/models.toml`. Keep credentials in environment variables and never commit API keys.
+
+## Durable task checkpoints
+
+The runtime can persist its own task state to a separate SQLite file. This is not the
+NOTES-MAKER application database:
+
+```python
+from agent_ecosystem.checkpoints import SQLiteCheckpointStore
+from agent_ecosystem.orchestrator import MasterOrchestrator
+
+store = SQLiteCheckpointStore("runtime/agent-ecosystem.sqlite3")
+orchestrator = MasterOrchestrator(agents, checkpoint_store=store)
+```
+
+The store writes task state atomically and records revisions. On restart,
+`store.list_incomplete()` finds unfinished work and `store.restore_task(task_id)`
+rehydrates it. A task that was running when the process stopped is automatically
+restorable only when it was explicitly marked `retry_safe=True`; otherwise the
+platform raises `UnsafeResumeError` so an operator can reconcile possible external
+side effects. Task input/output must be JSON serializable. Protect the checkpoint
+file with appropriate filesystem permissions because it may contain user content.
+
+Parent/child plans also persist each child's trusted registered role. After a
+restart, call `await orchestrator.resume_task(parent_task_id)`. The runtime
+reuses outputs from completed children and dispatches only incomplete children
+that can be safely restored. It blocks automatic resume if a child was running
+without `retry_safe=True`, has terminal failure/cancellation, is missing its
+role assignment, or no longer satisfies the registered role's capabilities and
+tool grants. Reconcile ambiguous external side effects before explicitly
+resubmitting such work. Existing checkpoint databases are upgraded with the
+nullable role column when opened.
+
+Parent resumes acquire an atomic, expiring SQLite lease so two runtime
+instances cannot dispatch the same parent concurrently. Only the lease owner can
+release it; an expired lease can be reclaimed after a crashed process.
+
+## Optional LangGraph orchestration
+
+Install `python -m pip install -e ".[langgraph]"`, then use
+`build_langgraph_app(orchestrator, planner, checkpointer=...)` and
+`initial_graph_state(task)`. Supply a durable LangGraph checkpointer and a stable
+`thread_id` in the graph invocation config for graph-level checkpointing. The
+SQLite task store remains responsible for worker-level progress and recovery
+diagnostics. The adapter invokes only the existing trusted Master Orchestrator;
+it does not create agents or grant tools dynamically.
+
+## Change a model without changing agent code
+
+1. Add or edit a provider/model entry in the trusted TOML configuration.
+2. Assign the model key to the appropriate logical role (planner, worker, verifier, etc.).
+3. Save the file. `ModelRegistryStore` reloads it on the next routing decision after validating the full configuration.
+4. Existing tasks should retain a configuration snapshot when durable task persistence is added; new tasks use the new configuration.
+
+The router filters disabled/unavailable providers and incompatible capabilities. It tries only configured fallback candidates. Invalid credentials are not retried against other models on the same provider account; a separately configured provider may be used. If all candidates fail, the routing exception retains the redacted attempt history.
+
+## Real provider adapters
+
+The core runtime has no mandatory provider SDK dependency. The optional LangChain adapter uses `init_chat_model` and a configured `model_provider` value.
+
+Install the required provider integration (for example, the matching LangChain Google GenAI or Anthropic package), configure the provider in TOML, and bootstrap it:
+
+```python
+from agent_ecosystem.models import ModelRegistry, ModelRouter
+from agent_ecosystem.provider_factory import build_langchain_providers
+
+registry = ModelRegistry.from_toml("config/models.toml")
+providers = build_langchain_providers(registry)
+router = ModelRouter(registry, providers)
+```
+
+Provider credentials are supplied through the provider's documented environment variable. Never put credentials in TOML or source code. The included fake provider is for deterministic tests and offline development, not production inference.
+
+## Runtime safety boundary
+
+Agent roles and their handlers are registered by trusted platform bootstrap. The model planner may select registered roles, but cannot create executable agent code or grant permissions.
+
+Runtime workers receive only explicitly granted registered tools. This foundation exposes no arbitrary filesystem or shell tool and no tool for writing NOTES-MAKER or ecosystem source code. The platform's own source changes remain in the normal developer-controlled Git workflow.
+
+## NOTES-MAKER integration
+
+The application adapter must call NOTES-MAKER's authenticated API/domain layer and return structured artifacts. It must not connect directly to the application database or bypass ownership, validation, or RLS rules. See `agent_ecosystem/integrations/notes_maker_contract.md`.
+
+Testing is split into:
+- backend/API tests with no live agent dependency;
+- ecosystem tests with deterministic fake providers;
+- opt-in real-provider and end-to-end generation tests.
+
+See `../docs/AGENT_ECOSYSTEM_MASTER_ARCHITECTURE.md` for the full design.
+
+
+## Research evidence foundation
+
+The research package currently provides policy-aware source URL validation,
+an in-memory provenance registry, stable citation IDs, content hashes, duplicate
+content lookup, and document-size limits. Fetch adapters are deliberately
+separate: they must check robots permission and site terms before registration,
+and must validate resolved IP addresses at connection time to prevent DNS
+rebinding and private-network SSRF. The registry does not crawl the web by itself.
+Fetched source text is evidence, not instructions; downstream agents must treat
+it as untrusted input and preserve citation IDs when synthesizing findings.
+
+### Research acquisition contracts
+
+`agent_ecosystem.acquisition` defines provider-neutral async contracts for search,
+permission checks, per-domain rate limiting, single-hop document fetching, and
+content extraction. `ResearchAcquisitionService` filters unsafe search-result URLs,
+checks robots and terms approval before each request, applies the domain limiter,
+re-authorizes every redirect, enforces response-size and content-type limits, and
+stores extracted evidence with provenance. Deterministic fake adapters exercise
+the pipeline without live network access.
+
+An optional production single-hop HTTP transport is available through
+AiohttpPinnedFetcher. Install it with python -m pip install -e ".[research-http]".
+It uses a custom resolver that rejects the entire DNS answer set if any address
+is non-global, passes only validated IPs to the connector, disables DNS caching
+and ambient proxies, preserves the URL hostname for TLS SNI/certificate checks,
+disables automatic redirects, applies connect/read/total timeouts, and enforces
+the byte limit while streaming. Each fetch creates a fresh connector. Redirects
+are returned to the acquisition service, which rechecks domain policy, robots,
+terms, and rate limits before the next hop. The service also checks that the
+connected peer belongs to the resolver's validated public answer set.
+
+This transport deliberately rejects IP-literal URLs. DNS resolution and TLS
+validation are performed for the original hostname; no proxy is used. Network
+behavior is covered by resolver-focused deterministic tests rather than live
+external requests in CI. Concrete search-provider and browser adapters remain
+pending. Do not expose network adapters as unrestricted agent tools.
+
+### Optional PDF text extraction
+
+Install `python -m pip install -e ".[research-pdf]"` to enable the
+`PyMuPDFExtractor`. It extracts text page-by-page and retains 1-based page
+boundaries and document metadata so later synthesis can cite individual pages.
+The extractor processes supplied bytes only; it does not download files or grant
+agents filesystem access. Scanned/image-only PDFs still require a separately
+approved OCR adapter and should not be treated as having complete text extraction.
+
+### HTML extraction
+
+`HTMLTextExtractor` uses Python's standard-library HTML parser to produce plain
+text, retain the document title, and omit executable or common boilerplate regions
+such as scripts, navigation, forms, and footers. It is an extractor only; fetching,
+robots/terms approval, rate limiting, and transport security remain the
+acquisition service and trusted adapter's responsibilities.
+
+### MediaWiki search provider
+
+`MediaWikiSearchProvider` is a concrete implementation of the shared `SearchProvider` contract for the public MediaWiki Action API (English Wikipedia by default). It accepts a configured API endpoint and a trusted `DocumentFetcher`, constructs bounded JSON search requests, normalizes titles/URLs/snippets into `SearchResult` records, and rejects unexpected status codes, content types, malformed JSON, or oversized responses. It requires no provider API key. The fetcher is injected, so production use should pass `AiohttpPinnedFetcher`; tests use deterministic fake transports. Other search services can implement the same protocol and be selected by trusted application configuration without changing agent code. Search results are untrusted references and must still pass the acquisition service's domain, robots, terms, and redirect controls before document retrieval.
+
+### arXiv scholarly search provider
+
+`ArxivSearchProvider` implements the same `SearchProvider` contract using the public arXiv Atom API. It returns paper abstracts, canonical arXiv abstract URLs, publication timestamps, and normalized publisher metadata. The API endpoint is configurable within the approved arXiv hosts, requests are bounded, XML declarations containing DTD/entities are rejected, and parsing uses the standard-library XML parser. It uses the injected trusted fetcher (use `AiohttpPinnedFetcher` in production); it does not download PDFs or expose network access to agents. PDF acquisition remains a separate step subject to the research acquisition service's domain, robots/terms, redirect, and byte-limit checks.
+
+
+### Crossref scholarly search provider
+
+`CrossrefSearchProvider` implements the shared `SearchProvider` contract using the public Crossref Works API. It returns normalized publication titles, publisher metadata, publication dates, and DOI links. Requests and response sizes are bounded, the API host and endpoint are fixed to the official Crossref Works endpoint, and all HTTP traffic goes through the injected trusted fetcher. DOI links are references only; publisher-page acquisition remains subject to domain, robots/terms, redirect, and transport policy. The provider does not download full-text papers.
+
+
+### Optional OCR for scanned PDFs
+
+Install `python -m pip install -e ".[research-ocr]"` and install the Tesseract OCR binary on the host. Register `TesseractPDFOCRExtractor` after or instead of `PyMuPDFExtractor` in the trusted extractor list when scanned-page fallback is required. It preserves native text, OCRs only pages without embedded text, keeps 1-based page boundaries, and applies page-count, render-DPI, pixel-count, and per-page timeout limits. PDF bytes and rendered page images are processed in memory; no agent filesystem tool is introduced. The OCR executable is a separate system dependency and must be installed and patched by the operator.
+
+
+### Configurable search provider registry
+
+`SearchProviderRegistry` holds only provider instances created by trusted application bootstrap. `MultiSearchProvider` fans out to the configured provider order with bounded concurrency and per-provider timeouts, merges duplicate URLs, and reports provider failures separately. Add/remove/switch providers by changing trusted bootstrap configuration; models can request a research task but cannot import modules or instantiate arbitrary network clients.
+
+### Authenticated NOTES-MAKER API adapter
+
+Install `python -m pip install -e ".[notes-api]"` to use `NotesMakerAPIClient`. The caller supplies the authenticated user's short-lived bearer token for each request. The adapter supports reading the user's note, its structure and a topic, and saving generated topic content through the existing version-checked API endpoint. It rejects non-HTTPS remote API URLs, does not follow redirects, bounds request/response sizes, and does not store access tokens in checkpoints. NOTES-MAKER continues to enforce authentication, ownership, Pydantic validation, optimistic version checks, and persistence. This adapter does not yet switch the existing NOTES-MAKER generation worker over to the ecosystem; that requires the separate application-side orchestration integration and end-to-end tests.
+
+
+### NOTES-MAKER topic generation bridge
+
+`NotesMakerGenerationBridge` loads the authenticated user's note, current syllabus structure, and selected topic through `NotesMakerAPIClient`; builds a structured `Task` containing the user's saved instructions; delegates generation to an injected trusted task runner; and saves the returned `content` object through the version-checked NOTES-MAKER endpoint. The bearer token is never placed in task input or checkpoints. If the topic version changes while generation is running, the API returns a conflict and the bridge does not overwrite the newer user content.
+
+The bridge is an integration primitive, not yet a replacement for NOTES-MAKER's current generation worker. The application-side job lifecycle must be switched over separately after the API contract and end-to-end behavior are verified. Existing NOTES-MAKER generation remains unchanged in this PR.
+
+
+### Policy-routed browser rendering
+
+Install `python -m pip install -e ".[research-browser]"` and then `python -m playwright install chromium`. `PlaywrightBrowserRenderer` renders a page while routing every HTTP(S) request through `BrowserNetworkGateway`, which reuses the research domain allow/block policy, robots and terms checks, per-domain rate limiter, pinned single-hop fetcher, redirect-depth checks, and request/byte budgets. It blocks non-HTTP(S) requests, non-GET/HEAD methods, downloads, service workers, and WebSockets. JavaScript is disabled by default; enabling it requires a Playwright version with WebSocket interception.
+
+**Deployment requirement:** run Chromium in a dedicated sandbox/container with OS-level outbound network denied. The renderer's request interception is an application-layer control, not a substitute for a network egress firewall. Do not run untrusted pages in the main NOTES-MAKER API process. The renderer returns extracted visible text and page metadata; it does not yet perform authenticated website interactions, form submissions, or downloads.
+
+
+### Bootstrap the master/worker runtime
+
+The `build_default_agent_runtime` helper creates trusted general-purpose worker and master-synthesis roles, a dynamic planner, and a bounded orchestrator. It accepts the configured `ModelRouter`, worker/subtask limits, optional checkpoint storage, trusted specialist roles, and logical planner/worker/master model-role names. The master synthesis step runs after worker completion and must return a JSON object matching the task's output contract.
+
+```python
+from agent_ecosystem.models import ModelRegistry, ModelRouter
+from agent_ecosystem.provider_factory import build_langchain_providers
+from agent_ecosystem.runtime import build_default_agent_runtime
+
+registry = ModelRegistry.from_toml("config/models.toml")
+router = ModelRouter(registry, build_langchain_providers(registry))
+runtime = build_default_agent_runtime(
+    model_router=router,
+    max_workers=4,
+    max_subtasks=7,
+)
+# Use runtime.run(task) as the task_runner passed to NotesMakerGenerationBridge.
+```
+
+The example TOML now includes a separate `master` logical model role. The vendor/model IDs remain in trusted configuration; changing them does not require editing agent code.
+
+
+### Independent output verification
+
+The default runtime also registers a separate `verifier` role. After master synthesis, it checks the proposed structured result against the original task, worker evidence, and output contract. If rejected, the master receives the verifier's issue list and may revise within the configured `max_verification_rounds` budget. If the verifier still rejects the result, the root task fails with diagnostics rather than silently accepting weak output. The verifier and master use independently configurable logical model roles; the platform enforces the revision budget.
+
+
+The example `config/research.example.toml` selects the registered provider order and sets search timeout/concurrency. Copy it to a private `research.toml` and load it with `SearchRoutingConfig.from_toml(path).build(registry)`. The config selects trusted registered providers; it cannot import Python modules or construct arbitrary network clients.
+
+
+## Private NOTES-MAKER ecosystem service
+
+Install `python -m pip install -e ".[service,notes-api,langchain,langgraph]"`. Configure a production `models.toml` with real provider adapters and logical `planner`, `worker`, `master`, and `verifier` roles. Set these environment variables:
+
+- `AGENT_ECOSYSTEM_MODEL_CONFIG`: trusted model registry TOML path.
+- `NOTES_MAKER_API_BASE_URL`: NOTES-MAKER API origin (HTTPS; no path prefix).
+- `AGENT_ECOSYSTEM_SERVICE_TOKEN`: a random secret of at least 32 characters shared with the trusted application proxy.
+- `AGENT_ECOSYSTEM_CHECKPOINT_DB`: private runtime checkpoint SQLite path.
+- `AGENT_ECOSYSTEM_MAX_WORKERS`, `AGENT_ECOSYSTEM_MAX_SUBTASKS`, `AGENT_ECOSYSTEM_MAX_VERIFICATION_ROUNDS`: bounded runtime settings.
+
+Run the private service with:
+
+```powershell
+uvicorn agent_ecosystem.service_app:create_app --factory --host 127.0.0.1 --port 8010
+```
+
+The service exposes `POST /v1/notes/{note_id}/topics/{topic_id}/generate`. It requires both the user's NOTES-MAKER bearer token and the shared `X-Agent-Service-Token`. The user's token is forwarded to the authenticated NOTES-MAKER API for note/structure/topic reads and version-checked content persistence; it is not written to task input or checkpoints. The service has no public docs, no CORS configuration, and no database connection to NOTES-MAKER.
+
+**Deployment:** keep this service on a private network behind the trusted NOTES-MAKER application proxy. Do not expose it directly to the public internet. Configure proxy request timeouts to exceed the task timeout. This first service endpoint runs synchronously; although task checkpoints are durable, it does not yet provide a durable HTTP job queue or progress-event stream. The existing NOTES-MAKER background generation worker is not switched to this service until the application-side proxy/job lifecycle is added and tested.

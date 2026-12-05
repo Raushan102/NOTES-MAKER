@@ -1,0 +1,8 @@
+# Trusted application bootstrap creates these provider instances and registers
+# them by the names below. This file controls order and resource limits only;
+# it cannot import or instantiate arbitrary Python modules.
+
+[search]
+providers = ["mediawiki", "arxiv", "crossref"]
+timeout_seconds = 20.0
+max_concurrency = 3

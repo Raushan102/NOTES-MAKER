@@ -1,0 +1,42 @@
+"""Allow-listed tool execution with both role-level and task-level grants."""
+from __future__ import annotations
+
+import inspect
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable
+
+from .policy import ToolDefinition, ToolRegistry
+
+
+ToolHandler = Callable[[dict[str, Any]], Any | Awaitable[Any]]
+
+
+@dataclass(frozen=True)
+class ToolGrant:
+    role_tools: frozenset[str]
+    task_tools: frozenset[str]
+
+
+class ToolExecutor:
+    """Trusted bootstrap registers handlers; workers only invoke granted names."""
+
+    def __init__(self, registry: ToolRegistry | None = None) -> None:
+        self.registry = registry or ToolRegistry()
+        self._handlers: dict[str, ToolHandler] = {}
+
+    def register(self, definition: ToolDefinition, handler: ToolHandler) -> None:
+        self.registry.register(definition)
+        self._handlers[definition.name] = handler
+
+    async def invoke(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        grant: ToolGrant,
+    ) -> Any:
+        self.registry.authorize(name, grant.role_tools, grant.task_tools)
+        handler = self._handlers[name]
+        result = handler(arguments)
+        if inspect.isawaitable(result):
+            return await result
+        return result
