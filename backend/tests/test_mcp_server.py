@@ -37,10 +37,7 @@ def make_topic(client: TestClient, monkeypatch) -> tuple[int, int]:
     note = client.post("/api/notes", json={"title": "Mathematics", "subject": "Mathematics"})
     assert note.status_code == 201, note.text
     note_id = note.json()["id"]
-    syllabus = client.post(
-        f"/api/notes/{note_id}/syllabus",
-        json={"text": "Unit 1: Fractions"},
-    )
+    syllabus = client.post(f"/api/notes/{note_id}/syllabus", json={"text": "Unit 1: Fractions"})
     assert syllabus.status_code == 201, syllabus.text
     topic_id = syllabus.json()["units"][0]["topics"][0]["topic_id"]
     initial = {
@@ -70,35 +67,43 @@ def revised_content(text: str) -> dict:
     }
 
 
-def test_dost_proposal_requires_code_and_saves_one_audited_revision(mcp_client, monkeypatch):
+def test_dost_proposal_requires_user_action_and_saves_one_audited_revision(mcp_client, monkeypatch):
     authenticate(USER_A)
     note_id, topic_id = make_topic(mcp_client, monkeypatch)
-    from app.mcp_server import confirm_edit_for_owner, propose_edit_for_owner, read_topic_for_owner
+    from app.mcp_server import propose_edit_for_owner, read_topic_for_owner
 
     proposal = propose_edit_for_owner(
         USER_A, note_id, topic_id, 1, revised_content("A fraction is part of a whole."),
         "Clarified the definition using simpler wording.",
     )
     assert proposal["status"] == "pending_confirmation"
+    assert "confirmation_code" not in proposal
     assert read_topic_for_owner(USER_A, note_id, topic_id)["content_version"] == 1
 
-    with pytest.raises(ValueError, match="incorrect"):
-        confirm_edit_for_owner(USER_A, proposal["proposal_id"], "wrong-code")
-    with pytest.raises(ValueError, match="not found"):
-        confirm_edit_for_owner(USER_B, proposal["proposal_id"], proposal["confirmation_code"])
-
-    saved = confirm_edit_for_owner(
-        USER_A, proposal["proposal_id"], proposal["confirmation_code"]
+    authenticate(USER_B)
+    denied = mcp_client.post(
+        f"/api/notes/{note_id}/edit-proposals/{proposal['proposal_id']}/confirm",
+        json={"confirm": True},
     )
+    assert denied.status_code == 404
+
+    authenticate(USER_A)
+    saved_response = mcp_client.post(
+        f"/api/notes/{note_id}/edit-proposals/{proposal['proposal_id']}/confirm",
+        json={"confirm": True},
+    )
+    assert saved_response.status_code == 200, saved_response.text
+    saved = saved_response.json()
     assert saved["status"] == "confirmed"
     assert saved["content_version"] == 2
     assert read_topic_for_owner(USER_A, note_id, topic_id)["content_version"] == 2
 
-    replay = confirm_edit_for_owner(
-        USER_A, proposal["proposal_id"], proposal["confirmation_code"]
+    replay = mcp_client.post(
+        f"/api/notes/{note_id}/edit-proposals/{proposal['proposal_id']}/confirm",
+        json={"confirm": True},
     )
-    assert replay["idempotent_replay"] is True
-    assert replay["content_version"] == 2
+    assert replay.status_code == 200
+    assert replay.json()["idempotent_replay"] is True
 
     from app.db import SessionLocal
     from app.note_models import NoteTopicContentVersion
@@ -128,5 +133,5 @@ def test_dost_proposal_becomes_stale_if_topic_changes_before_confirmation(mcp_cl
     assert update.status_code == 200, update.text
 
     with pytest.raises(ValueError, match="changed after this preview"):
-        confirm_edit_for_owner(USER_A, proposal["proposal_id"], proposal["confirmation_code"])
+        confirm_edit_for_owner(USER_A, note_id, proposal["proposal_id"])
     assert read_topic_for_owner(USER_A, note_id, topic_id)["content"]["notes"]["sections"][0]["body"] == "A newer user edit."
