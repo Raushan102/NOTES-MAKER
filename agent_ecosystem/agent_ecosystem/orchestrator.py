@@ -212,7 +212,11 @@ class MasterOrchestrator:
                 } for attempt in result.attempts)
                 self._checkpoint(task)
                 return result
-            task.output = {"plan_summary": plan.summary, "results": result}
+            task.output = {
+                "plan_summary": plan.summary,
+                "subtask_ids": [subtask.task_id for _, subtask in assignments],
+                "results": result,
+            }
             task.status = TaskStatus.COMPLETED
             self._checkpoint(task)
             return result
