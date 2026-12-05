@@ -116,7 +116,7 @@ def init_db() -> None:
         if not {"note_topic_quiz_answer_keys", "note_dost_edit_proposals"}.issubset(existing_private_tables):
             raise RuntimeError(
                 "The Supabase private schema is missing a required private note table. "
-                "Apply migrations 009_private_note_quiz_answer_keys.sql and 012_force_private_note_rls.sql."
+                "Apply migrations 009_private_note_quiz_answer_keys.sql, 012_force_private_note_rls.sql and 013_dost_mcp_edit_proposals.sql."
             )
         if missing_tables:
             names = ", ".join(missing_tables)
