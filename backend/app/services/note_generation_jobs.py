@@ -8,7 +8,7 @@ from datetime import timedelta
 from contextlib import contextmanager
 from typing import Any, Iterator
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import SessionLocal
