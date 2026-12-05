@@ -8,7 +8,7 @@ from typing import Any, Awaitable, Callable
 from .policy import ToolDefinition, ToolRegistry
 
 
-ToolHandler = Callable[[dict[str, Any]], Any | Awaitable[Any]]
+ToolHandler = Callable[..., Any | Awaitable[Any]]
 
 
 @dataclass(frozen=True)
