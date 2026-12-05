@@ -124,13 +124,16 @@ class PlaywrightBrowserRenderer:
 
     def __init__(
         self,
-        acquisition: ResearchAcquisitionService,
+        acquisition: ResearchAcquisitionService | None = None,
         *,
+        gateway=None,
         limits: BrowserRenderLimits | None = None,
         javascript_enabled: bool = False,
     ) -> None:
-        self.gateway = BrowserNetworkGateway(acquisition, limits=limits)
-        self.limits = limits or BrowserRenderLimits()
+        if (acquisition is None) == (gateway is None):
+            raise ValueError("Provide exactly one of acquisition or a remote gateway client")
+        self.gateway = gateway or BrowserNetworkGateway(acquisition, limits=limits)
+        self.limits = limits or getattr(self.gateway, "limits", BrowserRenderLimits())
         self.javascript_enabled = javascript_enabled
 
     @staticmethod
