@@ -16,6 +16,7 @@ class AgentRole:
     capabilities: frozenset[str]
     allowed_tools: frozenset[str]
     handler: AgentHandler
+    dispatchable: bool = True
 
 
 class AgentRegistry:

@@ -25,6 +25,7 @@ class BaseAgent:
     max_tool_calls: int = 6
     max_tool_result_chars: int = 24_000
     output_schema: dict[str, Any] | None = None
+    dispatchable: bool = True
 
     def __post_init__(self) -> None:
         if self.max_tool_calls < 0 or self.max_tool_result_chars < 1:
@@ -142,4 +143,5 @@ class BaseAgent:
             capabilities=self.capabilities,
             allowed_tools=self.allowed_tools,
             handler=self.run,
+            dispatchable=self.dispatchable,
         )

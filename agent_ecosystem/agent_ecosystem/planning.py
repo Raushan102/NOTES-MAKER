@@ -102,6 +102,7 @@ class DynamicPlanner:
                 "available_tools": sorted(role.allowed_tools),
             }
             for role in self.agents.list_roles()
+            if role.dispatchable
         ]
         prompt = {
             "instruction": (
@@ -155,6 +156,8 @@ class DynamicPlanner:
                 role = self.agents.get(role_name)
             except KeyError as exc:
                 raise PlanningError(f"Planner selected unregistered role '{role_name}'") from exc
+            if not role.dispatchable:
+                raise PlanningError(f"Planner selected non-dispatchable role '{role_name}'")
             required = frozenset(str(value) for value in capabilities)
             missing = required - role.capabilities
             if missing:

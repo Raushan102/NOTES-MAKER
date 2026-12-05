@@ -249,7 +249,7 @@ class MasterOrchestrator:
         return [
             role.name
             for role in self.agents.list_roles()
-            if role.name != current_role and self._supports(role, task)
+            if role.name != current_role and role.dispatchable and self._supports(role, task)
         ]
 
     async def _run_one(self, assignment: WorkerAssignment) -> tuple[Any, list[FailureAttempt]]:
@@ -458,6 +458,19 @@ class MasterOrchestrator:
         async def run_index(index: int, assignment: WorkerAssignment) -> None:
             try:
                 results[index], _recovered_attempts = await self._run_one(assignment)
+            except asyncio.CancelledError:
+                assignment.task.status = TaskStatus.CANCELLED
+                assignment.task.errors.append({
+                    "component": assignment.role,
+                    "kind": "cancelled",
+                    "message": "Worker execution was cancelled",
+                    "recovery_action": "reconcile before resubmitting",
+                })
+                try:
+                    self._checkpoint(assignment.task)
+                except Exception:
+                    pass
+                raise
             except Exception as exc:
                 assignment.task.status = TaskStatus.FAILED
                 kind = classify_failure(exc)
@@ -559,6 +572,19 @@ class MasterOrchestrator:
             self._checkpoint(task)
             await report("Final checks completed", 96)
             return merged if result_merger is not None else result
+        except asyncio.CancelledError:
+            task.status = TaskStatus.CANCELLED
+            task.errors.append({
+                "component": "master_orchestrator",
+                "kind": "cancelled",
+                "message": "Task orchestration was cancelled",
+                "recovery_action": "reconcile child checkpoints before resubmitting",
+            })
+            try:
+                self._checkpoint(task)
+            except Exception:
+                pass
+            raise
         except Exception as exc:
             task.status = TaskStatus.FAILED
             kind = classify_failure(exc)

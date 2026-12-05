@@ -260,6 +260,7 @@ def build_default_agent_runtime(
         model_router=model_router,
         model_capabilities=frozenset({"text", "structured_output"}),
         output_schema=MASTER_OUTPUT_SCHEMA,
+        dispatchable=False,
         allowed_tools=master_allowed_tools,
         tool_executor=tool_executor if master_allowed_tools else None,
         system_instruction=(
@@ -277,6 +278,7 @@ def build_default_agent_runtime(
         model_router=model_router,
         model_capabilities=frozenset({"text", "structured_output"}),
         output_schema=VERIFIER_OUTPUT_SCHEMA,
+        dispatchable=False,
         system_instruction=(
             "Independently verify the proposed answer against source evidence, user constraints, "
             "and the output contract. Check coverage, internal consistency, unsupported claims, "
