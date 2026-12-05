@@ -81,6 +81,8 @@ class Settings(BaseSettings):
                 raise ValueError("AGENT_ECOSYSTEM_URL must be an absolute HTTP(S) URL")
             if parsed.username or parsed.password or parsed.query or parsed.fragment:
                 raise ValueError("AGENT_ECOSYSTEM_URL cannot contain credentials, query, or fragment")
+            if parsed.path not in {"", "/"}:
+                raise ValueError("AGENT_ECOSYSTEM_URL must be an origin without a path prefix")
             if parsed.scheme != "https" and parsed.hostname not in {
                 "localhost", "127.0.0.1", "::1"
             }:
