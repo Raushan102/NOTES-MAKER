@@ -149,6 +149,9 @@ async def generate_note_topic(
     task = asyncio.create_task(run_note_generation_job(job.id, user["id"]))
     _GENERATION_TASKS.add(task)
     task.add_done_callback(_GENERATION_TASKS.discard)
+    # Yield once so the durable worker can claim the queued row before the
+    # request returns; the remaining work continues in the server event loop.
+    await asyncio.sleep(0)
     response.status_code = status.HTTP_202_ACCEPTED
     return {
         "id": job.id,
