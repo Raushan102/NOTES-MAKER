@@ -605,7 +605,7 @@ migration files in order in **Supabase Dashboard → SQL Editor**:
 
 These migrations create and secure the private-note tables, associate each
 content revision with the syllabus version under which it was created, harden
-hierarchy constraints, owner-scoped generation jobs and progress events, server-graded quiz attempts, revision-specific performance, remedial content, and private note chat.
+hierarchy constraints, owner-scoped generation jobs and progress events, server-graded quiz attempts, revision-specific performance, remedial content, private note chat, multi-topic practice tests and private answer-key storage.
 PostgreSQL startup does not create those tables automatically; it checks that
 migration level 10 has been recorded and fails closed if the required schema is missing. For
 PostgreSQL requests, the backend switches to the `authenticated` role and sets
@@ -821,7 +821,7 @@ Remedial notes are stored separately from the approved topic notes and quiz. Reg
 - Conversations are isolated by owner, note and selected topic. Topic conversations do not leak into another topic's history. A note chat cannot read another user's note.
 - Dost is read-only. It can explain and clarify material but cannot modify notes, change syllabi, update reading progress or submit quizzes. Those actions remain explicit API operations.
 
-Migration 008 creates the private chat-message table with same-note foreign keys and owner-only RLS policies. Chat messages are removed when their parent note is deleted. Migration 009 moves topic and remedial quiz answer keys into the non-exposed PostgreSQL `private` schema and removes them from public note JSON.
+Migration 008 creates the private chat-message table with same-note foreign keys and owner-only RLS policies. Migration 009 moves topic and remedial quiz answer keys into the non-exposed PostgreSQL `private` schema and removes them from public note JSON. Migration 010 adds owner-scoped multi-topic practice-test sessions.
 
 ### Reading progress
 
