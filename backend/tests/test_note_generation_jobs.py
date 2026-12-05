@@ -129,7 +129,10 @@ def test_private_note_topic_generation_saves_one_version_and_events(client, monk
     assert len(topic["content"]["questions"]["questions"]) == 5
 
     from app.db import SessionLocal
-    from app.note_models import NoteGenerationEvent, NoteGenerationJob, NoteTopicContentVersion
+    from app.note_models import (
+        NoteGenerationEvent, NoteGenerationJob, NoteTopicContentVersion,
+        NoteTopicQuizAnswerKey,
+    )
 
     with SessionLocal() as db:
         assert db.query(NoteGenerationJob).filter_by(id=job_id).count() == 1
@@ -137,6 +140,12 @@ def test_private_note_topic_generation_saves_one_version_and_events(client, monk
             NoteGenerationEvent.id
         ).all()
         revisions = db.query(NoteTopicContentVersion).filter_by(topic_id=topic_id).all()
+        answer_key = db.query(NoteTopicQuizAnswerKey).filter_by(
+            note_id=note_id, topic_id=topic_id, source_content_version=1, quiz_type="topic"
+        ).one()
+    assert "correct_index" not in str(revisions[0].content)
+    assert "explanation" not in str(revisions[0].content)
+    assert answer_key.answer_key["questions"][0]["correct_index"] == 0
     assert [event.event_type for event in events][0] == "queued"
     assert events[-1].event_type == "completed"
     assert len(revisions) == 1
