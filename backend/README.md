@@ -10,8 +10,8 @@ Python that runs the real algorithm and records every step (line number,
 variables, what to draw, one fact). The AI writes only the notes, the narration
 sentence of each step, the quiz questions and the chat replies.
 
-Everything works without an AI key: the prepared seed content is served, and a
-generation that fails falls back to it.
+The private subject-note flow does not use demo seed content. The legacy demo
+flow can still use seed fallback when explicitly enabled.
 
 ## Requirements
 
@@ -29,8 +29,9 @@ cp .env.example .env
 ```
 
 The server listens on http://localhost:8000. The database (`notes_maker.db`) is
-created on first start, and an empty database is filled with the four demo
-topics and their seed content.
+created on first start. It starts empty by default: demo topics and seed content
+are never inserted automatically. To opt into the legacy demo only, set
+`AUTO_LOAD_SEED=true` in `.env` or run the explicit seed command below.
 
 Fill in `.env` to use the AI:
 
@@ -425,7 +426,7 @@ All settings live in `.env`; see `.env.example` for the full list.
 | `USE_SEED_FALLBACK` | `true` | Use the seed content when generation fails |
 | `DATABASE_URL` | `sqlite:///./notes_maker.db` | Database |
 | `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed browser origins |
-| `AUTO_LOAD_SEED` | `true` | Load the seed into an empty database at startup |
+| `AUTO_LOAD_SEED` | `false` | Explicitly opt into loading legacy demo seed data at startup |
 
 ## Project layout
 
