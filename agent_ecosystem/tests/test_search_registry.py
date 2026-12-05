@@ -93,7 +93,7 @@ def test_registry_rejects_duplicate_or_untrusted_provider_names():
 def test_search_routing_config_loads_toml_and_builds_registered_provider_router(tmp_path):
     path = tmp_path / "research.toml"
     path.write_text(
-        '[search]\\nproviders = ["wiki", "papers"]\\ntimeout_seconds = 8.5\\nmax_concurrency = 2\\n',
+        '[search]\nproviders = ["wiki", "papers"]\ntimeout_seconds = 8.5\nmax_concurrency = 2\n',
         encoding="utf-8",
     )
     config = SearchRoutingConfig.from_toml(path)
@@ -109,7 +109,7 @@ def test_search_routing_config_loads_toml_and_builds_registered_provider_router(
 
 def test_search_routing_config_rejects_unregistered_providers(tmp_path):
     path = tmp_path / "research.toml"
-    path.write_text('[search]\\nproviders = ["not-registered"]\\n', encoding="utf-8")
+    path.write_text('[search]\nproviders = ["not-registered"]\n', encoding="utf-8")
     config = SearchRoutingConfig.from_toml(path)
     with pytest.raises(SearchProviderConfigurationError, match="not registered"):
         config.build(SearchProviderRegistry())
