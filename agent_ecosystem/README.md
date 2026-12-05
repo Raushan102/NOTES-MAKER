@@ -360,3 +360,32 @@ exit code 2 means the harness could not start or required explicit opt-in was
 missing. No API credentials are required for these public search endpoints.
 The smoke harness checks search API access only; it does not fetch publisher
 pages, download PDFs, or prove end-to-end NOTES-MAKER generation.
+
+
+### Private research search tool
+
+The private research gateway now exposes `POST /internal/research-search` for
+the trusted MediaWiki, arXiv, and Crossref providers. It is protected by a
+separate 32+ character gateway secret. Provider API requests pass through the
+same pinned transport, domain allow-list, robots checks, operator-reviewed
+terms list, per-domain rate limiter, and response-size policy used by the
+browser gateway. Search results are independently checked against the source
+domain policy before they are registered in the evidence registry.
+
+The agent service registers `research.search` only when both
+`RESEARCH_GATEWAY_URL` and `RESEARCH_GATEWAY_TOKEN` are configured. It is
+available to the worker role only and still requires the trusted task-level
+grant. Agents can select `mediawiki`, `arxiv`, and/or `crossref`; results
+include a stable `citation_id`, canonical URL, title, publisher, and snippet.
+The master synthesis receives worker outputs, so citation IDs and URLs can be
+preserved in the final answer. Search snippets are untrusted evidence, not
+instructions.
+
+The search gateway and browser gateway share the private gateway deployment and
+its explicit domain policy. The sample allow-list includes the API hosts and
+the stable DOI resolver; extend it only after reviewing each source domain's
+current terms. Crossref results use DOI resolver URLs rather than arbitrary
+publisher landing hosts. The search catalog's evidence registry is currently
+in-memory within the gateway process; durable cross-restart evidence storage is
+a separate follow-up and citations already returned to a running task remain in
+its task output.
