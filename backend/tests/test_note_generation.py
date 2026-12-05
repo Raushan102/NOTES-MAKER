@@ -15,7 +15,7 @@ def test_generates_notes_and_quiz_for_the_supplied_subject(monkeypatch):
     from app.llm import factory
 
     fake = FakeLLM()
-    fake.answer("Notes", {
+    fake.answer("NoteGenerationNotes", {
         "title": "Introduction to ERP",
         "sections": [
             {"heading": f"Section {index}", "body": "This section explains the concept in clear detail for a beginner.", "example": "A business example."}
@@ -48,7 +48,7 @@ def test_generates_notes_and_quiz_for_the_supplied_subject(monkeypatch):
     assert len(content.questions.questions) == 5
     assert content.quality_check.notes_ok is True
     assert set(models) == {"notes", "quiz", "review"}
-    assert fake.calls_for("Notes") == 1
+    assert fake.calls_for("NoteGenerationNotes") == 1
     assert fake.calls_for("QuestionSet") == 1
     assert fake.calls_for("AnswerCheckOutput") == 1
     assert fake.calls_for("NoteGenerationReview") == 1
@@ -65,7 +65,7 @@ def test_rejects_quiz_that_fails_independent_answer_check(monkeypatch):
     from app.llm import factory
 
     fake = FakeLLM()
-    fake.answer("Notes", {
+    fake.answer("NoteGenerationNotes", {
         "title": "Basic Accounting",
         "sections": [
             {"heading": f"Section {index}", "body": "This section explains the accounting idea in clear detail.", "example": None}
