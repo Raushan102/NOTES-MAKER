@@ -243,8 +243,21 @@ class ModelRouter:
             )
         return candidates[0]
 
-    async def generate(self, request: ModelRequest) -> ModelResponse:
-        candidates = self.candidates(request)
+    async def generate(
+        self,
+        request: ModelRequest,
+        *,
+        exclude_providers: frozenset[str] = frozenset(),
+    ) -> ModelResponse:
+        \"\"\"Generate using configured candidates, optionally excluding failed providers.
+
+        Exclusions are used by the trusted recovery adapter to continue with
+        configured fallbacks without replaying a provider already known to have failed.
+        \"\"\"
+        candidates = [
+            item for item in self.candidates(request)
+            if item[0].provider not in exclude_providers
+        ]
         if not candidates:
             raise ModelConfigurationError(
                 f"No enabled, available model satisfies role '{request.role}' "
