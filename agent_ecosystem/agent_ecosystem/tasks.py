@@ -25,6 +25,8 @@ class Task:
     parent_task_id: str | None = None
     required_capabilities: frozenset[str] = frozenset({"text"})
     allowed_tools: frozenset[str] = frozenset()
+    # Retry only when the handler is explicitly safe to execute more than once.
+    retry_safe: bool = False
     status: TaskStatus = TaskStatus.CREATED
     output: Any = None
     errors: list[dict[str, Any]] = field(default_factory=list)
