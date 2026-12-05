@@ -161,8 +161,14 @@ granted the tool; the model cannot grant itself access.
 Search results are policy-filtered and registered in a durable SQLite evidence
 registry. Citation IDs remain deterministic from the canonical source URL, so
 the same source keeps its citation ID after a gateway restart. The database
-stores source metadata, provenance, permission statuses, content, and SHA-256
-content hashes; it never stores user JWTs, service tokens, or provider secrets.
+stores source metadata, provenance, permission statuses, content, SHA-256
+content hashes, and task-to-source associations; it never stores user JWTs,
+service tokens, or provider secrets.
+
+The authenticated search request includes a task ID supplied by the trusted
+agent service. Each result is associated with that worker task and, when
+present, its immediate parent task. This lets the master task retrieve evidence
+used by its workers while sibling workers remain isolated from one another.
 
 ### Durable evidence storage
 
@@ -212,3 +218,19 @@ giving agents direct database access.
 The registry remains private to the gateway; agents receive bounded citation
 records through the authenticated search endpoint and cannot issue SQL or
 access the volume.
+
+### Task-scoped evidence retrieval
+
+The gateway also exposes authenticated
+`POST /internal/research-evidence`. It accepts a task ID and one to three
+citation IDs, and returns source content plus provenance only if every citation
+is linked to that task. A citation belonging to another task is indistinguishable
+from a missing citation (404). Retrieval is bounded to 3,500 content characters
+per source and a small metadata set.
+
+The agent service registers `research.fetch_evidence` alongside
+`research.search`. The model supplies only citation IDs; the runtime injects
+the trusted current task ID. Search results are linked to the worker and its
+parent task, not to sibling tasks. This lets the parent retrieve evidence for
+synthesis while a worker cannot use the parent scope to retrieve another
+worker's sources. Both role-level and task-level grants are still required.
