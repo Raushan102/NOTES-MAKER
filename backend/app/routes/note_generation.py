@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -27,6 +27,7 @@ from app.services.note_generation_jobs import owner_session, run_note_generation
 from app.sse import SSE_HEADERS, sse
 
 router = APIRouter(prefix="/notes", tags=["private note generation"])
+_GENERATION_TASKS: set[asyncio.Task] = set()
 
 
 def _owned_note(db: Session, note_id: int, owner_id: str) -> UserNote:
@@ -45,10 +46,9 @@ def _owned_note(db: Session, note_id: int, owner_id: str) -> UserNote:
     "/{note_id}/topics/{topic_id}/generate",
     status_code=status.HTTP_202_ACCEPTED,
 )
-def generate_note_topic(
+async def generate_note_topic(
     note_id: int,
     topic_id: int,
-    background_tasks: BackgroundTasks,
     response: Response,
     payload: NoteGenerationRequest | None = None,
     user: dict = Depends(get_current_user),
@@ -146,7 +146,9 @@ def generate_note_topic(
             detail="A generation job is already active for this topic. Check its status before retrying.",
         ) from exc
 
-    background_tasks.add_task(run_note_generation_job, job.id, user["id"])
+    task = asyncio.create_task(run_note_generation_job(job.id, user["id"]))
+    _GENERATION_TASKS.add(task)
+    task.add_done_callback(_GENERATION_TASKS.discard)
     response.status_code = status.HTTP_202_ACCEPTED
     return {
         "id": job.id,
