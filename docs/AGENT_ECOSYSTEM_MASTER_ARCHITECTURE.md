@@ -107,7 +107,8 @@ Failure Intelligence --> classify --> diagnose --> recovery plan
 ### 4.2 Master Orchestrator
 - Owns task lifecycle and overall execution state.
 - Invokes understanding, planning, policy, scheduling, workers, evaluators, and recovery.
-- Uses LangGraph for stateful graph execution, branching, parallel work, checkpoints, and resume.
+- Uses LangGraph as the stateful graph runtime for branching, parallel work, graph checkpoints, and resume.
+- Persists worker-level task snapshots through a separate ecosystem checkpoint store; a restart must not blindly replay a task that may have external side effects.
 - Does not directly construct provider clients.
 - Does not have source-code editing tools.
 
@@ -173,7 +174,7 @@ A task records a model-policy snapshot at start for reproducibility. An administ
 
 ### 4.9 Shared State, Memory, and Artifact Store
 Separate:
-- durable task state and graph checkpoints;
+- durable task state and graph checkpoints (separate from application business databases);
 - task-scoped working memory;
 - reusable, permission-filtered knowledge;
 - input/output artifacts;
@@ -331,6 +332,13 @@ Do not install the entire candidate stack at once. Add dependencies only when a 
 9. Memory, artifact store, evaluation, and observability.
 10. NOTES-MAKER adapter and contract tests.
 11. End-to-end integration tests and controlled rollout.
+
+### Current implementation status (PR #11)
+
+- Implemented: provider registry/router, configured fallback and health cooldown, registered agents, model-assisted planning, bounded worker dispatch, retry-safe transient recovery/reassignment, tool grants, and structured diagnostics.
+- Implemented foundation: SQLite worker-task checkpoints with atomic revisions, task restoration for unfinished work, and an optional LangGraph adapter with graph-level checkpointer injection.
+- Not yet complete: durable orchestration across multiple explicit graph nodes, fully automatic parent/child graph recovery, persisted task leases/ownership, and process-restart end-to-end tests against a production checkpointer.
+- Still pending: research tools, NOTES-MAKER authenticated adapter, and full end-to-end generation integration.
 
 Each phase must include unit tests, integration tests where applicable, security tests, and documented acceptance criteria. Do not mark a phase complete merely because files exist.
 
