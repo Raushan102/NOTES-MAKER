@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS public.note_practice_tests (
         CHECK (status IN ('open', 'submitted')),
     answers JSONB NOT NULL DEFAULT '{}'::jsonb,
     results JSONB NOT NULL DEFAULT '[]'::jsonb,
+    performance JSONB NOT NULL DEFAULT '[]'::jsonb,
     score INTEGER NOT NULL DEFAULT 0 CHECK (score >= 0),
     total_questions INTEGER NOT NULL CHECK (total_questions > 0),
     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
