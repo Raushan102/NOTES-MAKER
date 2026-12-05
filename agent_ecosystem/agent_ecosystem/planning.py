@@ -35,6 +35,7 @@ class ExecutionPlan:
                     goal=item.goal,
                     input=item.input,
                     parent_task_id=parent.task_id,
+                    assigned_role=item.role,
                     required_capabilities=item.required_capabilities,
                     allowed_tools=parent.allowed_tools,
                     retry_safe=parent.retry_safe,
