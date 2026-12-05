@@ -67,6 +67,7 @@ class MasterOrchestrator:
         for attempt_number in range(self.max_retries + 1):
             role = self.agents.get(current_role)
             if not self._supports(role, task):
+                task.status = TaskStatus.FAILED
                 raise PermissionError(
                     f"Role '{role.name}' lacks required capabilities or task tool grants"
                 )
@@ -77,12 +78,6 @@ class MasterOrchestrator:
                     result = await role.handler(task)
                 task.output = result
                 task.status = TaskStatus.COMPLETED
-                task.errors.extend({
-                    "component": item.component,
-                    "kind": item.kind.value,
-                    "message": item.message,
-                    "recovery_action": item.recovery_action,
-                } for item in failures)
                 return result, failures
             except Exception as exc:
                 kind = classify_failure(exc)
