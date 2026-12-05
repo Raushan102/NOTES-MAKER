@@ -474,3 +474,36 @@ class NoteChatMessage(Base):
     role: Mapped[str] = mapped_column(String(20))
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class NotePracticeTest(Base):
+    """A multi-topic test with immutable question snapshots and server-held answer keys."""
+
+    __tablename__ = "note_practice_tests"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "idempotency_key", name="uq_note_practice_test_idempotency"),
+        Index("ix_note_practice_tests_owner_note", "owner_id", "note_id", "created_at"),
+        ForeignKeyConstraint(
+            ["note_id", "owner_id"],
+            ["user_notes.id", "user_notes.owner_id"],
+            ondelete="CASCADE",
+            name="fk_note_practice_test_owner_note",
+        ),
+        CheckConstraint("status IN ('open', 'submitted')", name="ck_note_practice_test_status"),
+        CheckConstraint("total_questions > 0", name="ck_note_practice_test_total"),
+        CheckConstraint("score >= 0 AND score <= total_questions", name="ck_note_practice_test_score"),
+    )
+
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
+    note_id: Mapped[int] = mapped_column(ForeignKey("user_notes.id", ondelete="CASCADE"), index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    topic_ids: Mapped[list] = mapped_column(JSON)
+    questions: Mapped[list] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), default="open")
+    answers: Mapped[dict] = mapped_column(JSON, default=dict)
+    results: Mapped[list] = mapped_column(JSON, default=list)
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    total_questions: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
