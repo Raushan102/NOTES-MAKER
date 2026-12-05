@@ -482,10 +482,6 @@ class NoteTopicQuizAnswerKey(Base):
 
     __tablename__ = "note_topic_quiz_answer_keys"
     __table_args__ = (
-        UniqueConstraint(
-            "topic_id", "source_content_version", "quiz_type", "remedial_version",
-            name="uq_note_topic_quiz_answer_key",
-        ),
         ForeignKeyConstraint(
             ["note_id", "owner_id"],
             ["user_notes.id", "user_notes.owner_id"],
@@ -514,6 +510,20 @@ class NoteTopicQuizAnswerKey(Base):
             "(quiz_type = 'topic' AND remedial_version IS NULL) OR "
             "(quiz_type = 'remedial' AND remedial_version IS NOT NULL)",
             name="ck_note_quiz_key_type_revision",
+        ),
+        Index(
+            "uq_note_topic_quiz_answer_key_topic",
+            "topic_id", "source_content_version",
+            unique=True,
+            sqlite_where=text("quiz_type = 'topic'"),
+            postgresql_where=text("quiz_type = 'topic'"),
+        ),
+        Index(
+            "uq_note_topic_quiz_answer_key_remedial",
+            "topic_id", "source_content_version", "remedial_version",
+            unique=True,
+            sqlite_where=text("quiz_type = 'remedial'"),
+            postgresql_where=text("quiz_type = 'remedial'"),
         ),
         {"schema": "private"},
     )
