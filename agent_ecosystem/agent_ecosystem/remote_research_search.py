@@ -1,0 +1,179 @@
+"""Authenticated research-search gateway API and private service client."""
+from __future__ import annotations
+
+import hmac
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .search_catalog import SearchCatalog, SearchCatalogError
+
+
+class ResearchSearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=2, max_length=1000)
+    providers: list[str] = Field(default_factory=list, max_length=5)
+    max_results: int = Field(default=8, ge=1, le=20)
+
+    @field_validator("providers")
+    @classmethod
+    def validate_providers(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("Provider names must be unique")
+        for name in value:
+            if not name.replace("_", "").isalnum() or len(name) > 40:
+                raise ValueError("Provider name is invalid")
+        return value
+
+
+class ResearchSearchResult(BaseModel):
+    citation_id: str
+    provider: str
+    url: str
+    title: str
+    snippet: str
+    publisher: str
+    published_at: str | None = None
+
+
+class ResearchSearchResponse(BaseModel):
+    results: list[ResearchSearchResult]
+    provider_errors: dict[str, str]
+
+
+def create_research_search_router(
+    catalog: SearchCatalog, *, service_token: str
+) -> APIRouter:
+    if len(service_token) < 32:
+        raise ValueError("Research search token must contain at least 32 characters")
+    router = APIRouter()
+
+    @router.post("/internal/research-search", response_model=ResearchSearchResponse)
+    async def search(
+        payload: ResearchSearchRequest,
+        x_research_gateway_token: str | None = Header(default=None),
+    ):
+        if not x_research_gateway_token or not hmac.compare_digest(
+            x_research_gateway_token.encode(), service_token.encode()
+        ):
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        try:
+            response = await catalog.search(
+                payload.query,
+                provider_names=tuple(payload.providers) if payload.providers else None,
+                max_results=payload.max_results,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid provider selection") from exc
+        except SearchCatalogError as exc:
+            raise HTTPException(status_code=502, detail="Research providers unavailable") from exc
+        return ResearchSearchResponse(
+            results=[
+                ResearchSearchResult(
+                    citation_id=item.citation_id,
+                    provider=item.provider,
+                    url=item.url,
+                    title=item.title,
+                    snippet=item.snippet,
+                    publisher=item.publisher,
+                    published_at=item.published_at,
+                )
+                for item in response.results
+            ],
+            provider_errors=response.provider_errors,
+        )
+
+    return router
+
+
+class RemoteResearchSearchClient:
+    """Agent-service client; it can only query the configured private gateway."""
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        service_token: str,
+        timeout_seconds: float = 30.0,
+        max_response_bytes: int = 128_000,
+        client: Any = None,
+    ) -> None:
+        parsed = urlsplit(base_url)
+        local_http = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if parsed.scheme != "https" and not local_http:
+            raise ValueError("Research gateway URL must use HTTPS except loopback development")
+        if not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ValueError("Research gateway URL must be a plain origin/path")
+        if len(service_token) < 32:
+            raise ValueError("Research gateway token must contain at least 32 characters")
+        if timeout_seconds <= 0 or max_response_bytes < 1024:
+            raise ValueError("Research search client limits are invalid")
+        self.url = base_url.rstrip("/") + "/internal/research-search"
+        self.service_token = service_token
+        self.timeout_seconds = timeout_seconds
+        self.max_response_bytes = max_response_bytes
+        self._client = client
+        self._owns_client = client is None
+
+    async def search(
+        self, query: str, *, providers: tuple[str, ...] = (), max_results: int = 8
+    ) -> dict[str, Any]:
+        if not isinstance(query, str) or not 2 <= len(query.strip()) <= 1000:
+            raise ValueError("Search query must contain 2 to 1000 characters")
+        if not 1 <= max_results <= 20:
+            raise ValueError("max_results must be between 1 and 20")
+        if len(providers) > 5 or len(set(providers)) != len(providers):
+            raise ValueError("Provider selection is invalid")
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=self.timeout_seconds, follow_redirects=False, trust_env=False
+            )
+        response = await self._client.post(
+            self.url,
+            headers={"X-Research-Gateway-Token": self.service_token},
+            json={"query": query.strip(), "providers": list(providers), "max_results": max_results},
+        )
+        response.raise_for_status()
+        if len(response.content) > self.max_response_bytes:
+            raise ValueError("Research gateway response exceeds its configured limit")
+        payload = response.json()
+        if not isinstance(payload, dict) or set(payload) != {"results", "provider_errors"}:
+            raise ValueError("Research gateway returned an invalid response")
+        if not isinstance(payload["results"], list) or not isinstance(payload["provider_errors"], dict):
+            raise ValueError("Research gateway returned invalid result collections")
+        if len(payload["results"]) > max_results:
+            raise ValueError("Research gateway exceeded the requested result count")
+        normalized = []
+        for item in payload["results"]:
+            if not isinstance(item, dict) or set(item) != {
+                "citation_id", "provider", "url", "title", "snippet", "publisher", "published_at"
+            }:
+                raise ValueError("Research gateway returned a malformed search result")
+            for key in ("citation_id", "provider", "url", "title", "snippet", "publisher"):
+                if not isinstance(item[key], str):
+                    raise ValueError("Research gateway returned invalid result fields")
+            if len(item["citation_id"]) != 16 or not item["citation_id"].isalnum():
+                raise ValueError("Research gateway returned an invalid citation ID")
+            normalized.append({
+                "citation_id": item["citation_id"],
+                "provider": item["provider"][:40],
+                "url": item["url"][:2048],
+                "title": item["title"][:500],
+                "snippet": item["snippet"][:4000],
+                "publisher": item["publisher"][:300],
+                "published_at": item["published_at"] if isinstance(item["published_at"], str) else None,
+            })
+        errors = {
+            str(key)[:40]: str(value)[:80]
+            for key, value in payload["provider_errors"].items()
+            if isinstance(key, str) and isinstance(value, str)
+        }
+        return {"results": normalized, "provider_errors": errors}
+
+    async def aclose(self) -> None:
+        if self._owns_client and self._client is not None:
+            await self._client.aclose()
+            self._client = None
