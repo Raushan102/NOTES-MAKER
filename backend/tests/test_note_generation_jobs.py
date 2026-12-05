@@ -412,3 +412,45 @@ def test_restart_does_not_resume_queued_ecosystem_job_without_fresh_user_token(c
         assert job.status == "failed"
         assert "Sign in again" in job.error
         assert topic.generation_status == "pending"
+
+
+def test_active_generation_heartbeat_refreshes_stale_timestamp_without_changing_progress(client, monkeypatch):
+    from app.db import SessionLocal
+    from app.models import utcnow
+    from app.note_models import NoteGenerationJob
+    from app.services.note_generation_jobs import _heartbeat_generation_job
+
+    monkeypatch.setattr(
+        __import__("app.routes.note_generation", fromlist=["schedule_note_generation_job"]),
+        "schedule_note_generation_job",
+        lambda *_args, **_kwargs: None,
+    )
+    note_id, topic_id = create_note_with_syllabus(client, monkeypatch)
+    queued = client.post(
+        f"/api/notes/{note_id}/topics/{topic_id}/generate", json={}
+    )
+    assert queued.status_code == 202, queued.text
+    job_id = queued.json()["id"]
+    stale_time = utcnow() - timedelta(minutes=20)
+    with SessionLocal() as db:
+        job = db.query(NoteGenerationJob).filter_by(id=job_id).one()
+        job.status = "generating"
+        job.progress = 37
+        job.stage = "Researching sources"
+        job.updated_at = stale_time
+        db.commit()
+
+    assert _heartbeat_generation_job(job_id, USER_A) is True
+    with SessionLocal() as db:
+        job = db.query(NoteGenerationJob).filter_by(id=job_id).one()
+        assert job.updated_at > stale_time
+        assert job.progress == 37
+        assert job.stage == "Researching sources"
+        job.status = "completed"
+        completed_time = job.updated_at
+        db.commit()
+
+    assert _heartbeat_generation_job(job_id, USER_A) is False
+    with SessionLocal() as db:
+        job = db.query(NoteGenerationJob).filter_by(id=job_id).one()
+        assert job.updated_at == completed_time
