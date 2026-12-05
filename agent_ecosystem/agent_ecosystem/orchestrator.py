@@ -204,7 +204,7 @@ class MasterOrchestrator:
             ]
             task.output = {
                 "plan_summary": plan.summary,
-                "subtask_ids": [subtask.task_id for _, subtask in assignments],
+                "subtask_ids": [assignment.task.task_id for assignment in assignments],
             }
             self._checkpoint(task)
             # Persist the complete child-task set before dispatch so a process
@@ -224,7 +224,7 @@ class MasterOrchestrator:
                 return result
             task.output = {
                 "plan_summary": plan.summary,
-                "subtask_ids": [subtask.task_id for _, subtask in assignments],
+                "subtask_ids": [assignment.task.task_id for assignment in assignments],
                 "results": result,
             }
             task.status = TaskStatus.COMPLETED
