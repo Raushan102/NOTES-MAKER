@@ -151,8 +151,8 @@ connected peer belongs to the resolver's validated public answer set.
 This transport deliberately rejects IP-literal URLs. DNS resolution and TLS
 validation are performed for the original hostname; no proxy is used. Network
 behavior is covered by resolver-focused deterministic tests rather than live
-external requests in CI. Concrete search-provider and browser adapters remain
-pending. Do not expose network adapters as unrestricted agent tools.
+external requests in CI. Concrete MediaWiki, arXiv, and Crossref search providers
+are implemented below. Do not expose network adapters as unrestricted agent tools.
 
 ### Optional PDF text extraction
 
@@ -272,3 +272,35 @@ To enable the integration in the NOTES-MAKER backend, set these backend environm
 - `AGENT_ECOSYSTEM_SERVICE_TOKEN` to the same random 32+ character secret configured as `AGENT_ECOSYSTEM_SERVICE_TOKEN` in the private service.
 
 Keep the service on a private network. Do not expose its port publicly. Restart the NOTES-MAKER backend after changing the feature flag or service settings.
+
+
+### Explicit opt-in live provider smoke checks
+
+The three public search adapters have an operator-invoked live smoke harness. It
+is deliberately excluded from normal CI so builds never make surprise external
+requests. Before running it, review the current API terms and robots.txt policy
+for each selected provider. The harness requires both explicit command-line
+switches, checks robots.txt at runtime, fails closed on robots server errors or
+disallowed paths, restricts requests to the exact HTTPS API host/path allowlist,
+and routes every request through AiohttpPinnedFetcher (DNS pinning, public-IP
+validation, no ambient proxy, no automatic redirects, and bounded streaming).
+
+From this directory, install the optional transport and run:
+
+```sh
+python -m pip install -e ".[research-http]"
+python -m agent_ecosystem.live_provider_smoke \
+  --enable-live-network \
+  --confirm-api-terms \
+  --query "multi-agent systems"
+```
+
+To test only one or two APIs, pass for example
+`--providers mediawiki,arxiv`. Use a narrow, non-sensitive search query.
+The command prints a JSON report with provider status and up to three result
+titles/URLs. Exit code 0 means each selected provider returned results or a
+valid empty result set; exit code 1 means at least one provider request failed;
+exit code 2 means the harness could not start or required explicit opt-in was
+missing. No API credentials are required for these public search endpoints.
+The smoke harness checks search API access only; it does not fetch publisher
+pages, download PDFs, or prove end-to-end NOTES-MAKER generation.
