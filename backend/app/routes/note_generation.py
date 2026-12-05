@@ -22,7 +22,7 @@ from app.note_models import (
     NoteTopicContentVersion,
     NoteTopicPlacement,
 )
-from app.schemas.note_generation import NoteGenerationRequest
+from app.schemas.note_generation import NoteGenerationJobOut, NoteGenerationRequest
 from app.services.note_generation_jobs import owner_session, run_note_generation_job
 from app.sse import SSE_HEADERS, sse
 
