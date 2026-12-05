@@ -35,6 +35,7 @@ async def test_master_orchestrator_understands_plan_and_dispatches_workers():
 
     result = await MasterOrchestrator(agents, max_workers=2).execute_task(root, planner)
 
+    assert isinstance(result, list), result.to_dict() if hasattr(result, 'to_dict') else result
     assert len(result) == 2
     assert set(completed) == {"research the topic", "write the explanation"}
     assert root.status == TaskStatus.COMPLETED
