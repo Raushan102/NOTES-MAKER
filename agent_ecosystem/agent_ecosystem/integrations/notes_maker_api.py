@@ -53,8 +53,13 @@ class NotesMakerAPIClient:
         self.config = config
         self._transport = transport
 
-    async def _request(self, method: str, path: str, *, access_token: str, json=None):
-        if not access_token or not access_token.strip():
+    async def _request(
+        self, method: str, path: str, *, access_token: str | None = None,
+        json=None, extra_headers: dict[str, str] | None = None,
+    ):
+        if access_token is None and not extra_headers:
+            raise ValueError("An authenticated credential is required")
+        if access_token is not None and not access_token.strip():
             raise ValueError("A user access token is required")
         try:
             import httpx
@@ -63,10 +68,11 @@ class NotesMakerAPIClient:
                 "Install the optional 'notes-api' dependency to use this adapter"
             ) from exc
 
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Accept": "application/json",
-        }
+        headers = {"Accept": "application/json"}
+        if access_token is not None:
+            headers["Authorization"] = f"Bearer {access_token}"
+        if extra_headers:
+            headers.update(extra_headers)
         body = None
         if json is not None:
             body = json_module.dumps(json, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
@@ -162,6 +168,26 @@ class NotesMakerAPIClient:
             f"/notes/{note_id}/topics/{topic_id}/content",
             access_token=access_token,
             json=payload,
+        )
+
+    async def report_generation_progress(
+        self, note_id: int, job_id: int, *, stage: str, progress: int,
+        service_token: str,
+    ) -> None:
+        """Send runtime progress to the owning persisted NOTES-MAKER job."""
+        self._validate_id(note_id, "note_id")
+        self._validate_id(job_id, "job_id")
+        if not isinstance(stage, str) or not stage.strip() or len(stage) > 160:
+            raise ValueError("stage must contain 1 to 160 characters")
+        if isinstance(progress, bool) or not isinstance(progress, int) or not 0 <= progress <= 98:
+            raise ValueError("progress must be an integer from 0 to 98")
+        if len(service_token) < 32:
+            raise ValueError("service_token must contain at least 32 characters")
+        await self._request(
+            "POST",
+            f"/notes/{note_id}/generation-jobs/{job_id}/agent-progress",
+            json={"stage": stage, "progress": progress},
+            extra_headers={"X-Agent-Service-Token": service_token},
         )
 
     @staticmethod
