@@ -93,11 +93,21 @@ with `NOTES_MAKER_API_BASE_URL=http://127.0.0.1:8000`, the same service token,
 its model registry path, checkpoint database path, and provider credentials.
 Do not reuse the Supabase key or a user access token as the service token.
 
-This integration currently delegates private topic-note generation. Syllabus
-parsing, remedial-content generation, and Dost chat still use the backend's
-configured AI provider. Keep the backend provider credentials configured for
-those operations; the Agent Ecosystem provider credentials belong only in its
-own private service environment.
+When enabled, the private structured-notes flow delegates all four AI
+operations to Agent Ecosystem: syllabus parsing, topic-note and quiz generation,
+remedial-content generation, and private Dost chat. The backend still owns
+authentication, note/topic ownership, domain validation, quiz answer-key
+separation, version checks, chat history, and every database write. Agent
+Ecosystem receives only the authenticated request context needed for the task;
+it never connects to the application database.
+
+When the feature flag is disabled, these private AI operations use the backend's
+configured provider as the compatibility path. The opt-in legacy demo APIs also
+continue to use the backend provider. Keep backend provider credentials
+configured for those cases; Agent Ecosystem provider credentials belong only
+in its own private service environment. A configured-but-unavailable ecosystem
+service fails the request safely; it does not silently switch providers or
+bypass the ecosystem.
 
 
 ## Seed and generate scripts
