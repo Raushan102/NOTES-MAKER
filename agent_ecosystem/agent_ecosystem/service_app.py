@@ -36,6 +36,7 @@ from .browser_worker_client import BrowserWorkerClient
 from .remote_research_search import RemoteResearchSearchClient
 from .policy import ToolDefinition
 from .tasks import Task
+from .recovery import FailureReport
 from .tools import ToolContext, ToolExecutor
 from .research import canonicalize_source_url
 
