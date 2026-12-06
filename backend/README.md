@@ -673,10 +673,9 @@ Create note, List my notes, Get note by ID and Delete note. The collection
 stores the access and refresh tokens from successful authentication responses.
 
 
-## Windows PowerShell setup (Supabase branch)
+## Windows PowerShell setup
 
-Run these commands from the repository root after checking out
-`feature/supabase-auth`:
+Run these commands from the repository root on the branch you are developing:
 
 ```powershell
 cd backend
