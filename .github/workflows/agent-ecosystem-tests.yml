@@ -1,0 +1,45 @@
+name: Agent Ecosystem Tests
+
+on:
+  pull_request:
+    paths:
+      - "agent_ecosystem/**"
+      - ".github/workflows/agent-ecosystem-tests.yml"
+      - "docs/AGENT_ECOSYSTEM_MASTER_ARCHITECTURE.md"
+  push:
+    branches:
+      - main
+    paths:
+      - "agent_ecosystem/**"
+      - ".github/workflows/agent-ecosystem-tests.yml"
+      - "docs/AGENT_ECOSYSTEM_MASTER_ARCHITECTURE.md"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent_ecosystem
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: agent_ecosystem/pyproject.toml
+      - name: Install test dependencies
+        run: python -m pip install -e ".[dev,langgraph,research-http,research-browser,notes-api,service]"
+      - name: Run ecosystem tests
+        run: python -m pytest -q
+      - name: Build private service container
+        working-directory: .
+        run: docker build -f agent_ecosystem/Dockerfile -t agent-ecosystem-ci .
+      - name: Build isolated Chromium worker container
+        working-directory: .
+        run: docker build -f agent_ecosystem/Dockerfile.browser-worker -t browser-worker-ci .
+      - name: Build private research gateway container
+        working-directory: .
+        run: docker build -f agent_ecosystem/Dockerfile.browser-gateway -t browser-gateway-ci .

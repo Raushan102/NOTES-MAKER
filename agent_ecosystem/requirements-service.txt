@@ -1,0 +1,2 @@
+# Base project + API service and NOTES-MAKER integration
+-e .[notes-api,service]

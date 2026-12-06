@@ -1,0 +1,59 @@
+# Copy to models.toml and keep credentials in environment variables.
+# Provider and model identifiers are data, not constants in agent code.
+
+[router]
+default_role = "general"
+prefer_low_cost = true
+allow_fallback = true
+
+[providers.fake]
+adapter = "fake"
+enabled = true
+
+[providers.backup]
+adapter = "fake"
+enabled = true
+
+# Example for a real provider adapter. Install the matching LangChain
+# integration and use the provider's documented model ID.
+# [providers.google]
+# adapter = "langchain"
+# model_provider = "google_genai"
+# api_key_env = "GOOGLE_API_KEY"
+# enabled = true
+
+[models.demo_reasoning]
+provider = "fake"
+model_id = "replace-with-configured-provider-model-id"
+capabilities = ["text", "reasoning", "structured_output", "tool_calling"]
+context_window = 32000
+enabled = true
+cost_tier = "free"
+
+[models.demo_backup]
+provider = "backup"
+model_id = "replace-with-backup-provider-model-id"
+capabilities = ["text", "reasoning", "structured_output"]
+context_window = 16000
+enabled = true
+cost_tier = "low"
+
+[roles.general]
+preferred = ["demo_reasoning"]
+fallback = ["demo_backup"]
+
+[roles.planner]
+preferred = ["demo_reasoning"]
+fallback = ["demo_backup"]
+
+[roles.worker]
+preferred = ["demo_reasoning"]
+fallback = ["demo_backup"]
+
+[roles.verifier]
+preferred = ["demo_reasoning"]
+fallback = ["demo_backup"]
+
+[roles.master]
+preferred = ["demo_reasoning"]
+fallback = ["demo_backup"]

@@ -1,0 +1,29 @@
+# Private research gateway; no browser binaries are installed.
+# Build from repository root:
+# docker build -f agent_ecosystem/Dockerfile.browser-gateway -t notes-browser-gateway .
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app/agent_ecosystem
+
+COPY agent_ecosystem/pyproject.toml ./pyproject.toml
+COPY agent_ecosystem/agent_ecosystem ./agent_ecosystem
+
+RUN python -m pip install --upgrade pip \
+    && python -m pip install -e ".[research-http,service]" \
+    && useradd --create-home --uid 10003 gatewayuser \
+    && mkdir -p /var/lib/agent-ecosystem \
+    && chmod 700 /var/lib/agent-ecosystem \
+    && chown -R gatewayuser:gatewayuser /app /var/lib/agent-ecosystem
+
+USER 10003:10003
+
+EXPOSE 8030
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8030/health', timeout=3).read()" || exit 1
+
+CMD ["uvicorn", "agent_ecosystem.browser_gateway_service:create_browser_gateway_service", "--factory", "--host", "0.0.0.0", "--port", "8030"]

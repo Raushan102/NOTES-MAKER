@@ -1,0 +1,2 @@
+# Base project + research, PDF extraction, and OCR dependencies
+-e .[research-http,research-pdf,research-ocr]

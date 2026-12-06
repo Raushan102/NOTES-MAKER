@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from pydantic import BaseModel, Field
 
 from app.auth import get_current_user
+from app.config import get_settings
+from app.db import SessionLocal
 from app.db import get_user_db
 from app.models import UserNote
 from app.note_models import (
@@ -24,7 +28,7 @@ from app.note_models import (
 )
 from app.services.note_quiz_keys import split_quiz_content
 from app.schemas.note_generation import NoteGenerationJobOut, NoteGenerationRequest
-from app.services.note_generation_jobs import owner_session, schedule_note_generation_job
+from app.services.note_generation_jobs import _event, owner_session, schedule_note_generation_job
 from app.sse import SSE_HEADERS, sse
 
 router = APIRouter(prefix="/notes", tags=["private note generation"])
@@ -49,6 +53,7 @@ def _owned_note(db: Session, note_id: int, owner_id: str) -> UserNote:
 async def generate_note_topic(
     note_id: int,
     topic_id: int,
+    request: Request,
     response: Response,
     payload: NoteGenerationRequest | None = None,
     user: dict = Depends(get_current_user),
@@ -191,7 +196,16 @@ async def generate_note_topic(
             detail="A generation job conflicts with the current topic state. Refresh and retry.",
         ) from exc
 
-    schedule_note_generation_job(job.id, user["id"])
+    if get_settings().agent_ecosystem_enabled:
+        authorization = request.headers.get("authorization", "")
+        scheme, separator, token = authorization.partition(" ")
+        if not separator or scheme.casefold() != "bearer" or not token.strip():
+            raise HTTPException(status_code=401, detail="A valid Bearer access token is required.")
+        # The token is captured only by this in-memory task. It is never written
+        # to the job row, database events, checkpoints, or logs.
+        schedule_note_generation_job(job.id, user["id"], access_token=token.strip())
+    else:
+        schedule_note_generation_job(job.id, user["id"])
     # Yield once so the durable worker can claim the queued row before the
     # request returns; the remaining work continues in the server event loop.
     await asyncio.sleep(0)
@@ -205,6 +219,69 @@ async def generate_note_topic(
         "progress": job.progress,
         "error": job.error,
     }
+
+
+class AgentGenerationProgressIn(BaseModel):
+    stage: str = Field(min_length=1, max_length=160)
+    progress: int = Field(ge=0, le=98)
+
+
+@router.post("/{note_id}/generation-jobs/{job_id}/agent-progress", status_code=204)
+def update_agent_generation_progress(
+    note_id: int,
+    job_id: int,
+    payload: AgentGenerationProgressIn,
+    x_agent_service_token: str | None = Header(default=None),
+) -> Response:
+    """Private service-to-service progress callback; never accepts a user token."""
+    expected = get_settings().agent_ecosystem_service_token.get_secret_value()
+    if (
+        not get_settings().agent_ecosystem_enabled
+        or len(expected) < 32
+        or not x_agent_service_token
+        or not hmac.compare_digest(x_agent_service_token, expected)
+    ):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    # Resolve the owner using the backend's private service DB connection, then
+    # perform the mutation again under that owner's normal RLS context.
+    with SessionLocal() as lookup:
+        identity = lookup.execute(
+            select(NoteGenerationJob.owner_id).where(
+                NoteGenerationJob.id == job_id,
+                NoteGenerationJob.note_id == note_id,
+            )
+        ).scalar_one_or_none()
+    if identity is None:
+        raise HTTPException(status_code=404, detail="Generation job not found.")
+
+    with owner_session(identity) as db:
+        job = db.scalar(
+            select(NoteGenerationJob).where(
+                NoteGenerationJob.id == job_id,
+                NoteGenerationJob.note_id == note_id,
+                NoteGenerationJob.owner_id == identity,
+            ).with_for_update()
+        )
+        if job is None:
+            raise HTTPException(status_code=404, detail="Generation job not found.")
+        if job.status != "generating":
+            return Response(status_code=204)
+        stage = payload.stage.strip()
+        if not stage:
+            raise HTTPException(status_code=422, detail="Progress stage cannot be empty.")
+        previous_progress = job.progress
+        next_progress = max(previous_progress, payload.progress)
+        if payload.progress >= previous_progress and (
+            next_progress > previous_progress or stage != job.stage
+        ):
+            from app.models import utcnow
+            job.progress = next_progress
+            job.stage = stage
+            job.updated_at = utcnow()
+            _event(db, job, "progress", stage, next_progress)
+            db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/{note_id}/generation-jobs/{job_id}", response_model=NoteGenerationJobOut)

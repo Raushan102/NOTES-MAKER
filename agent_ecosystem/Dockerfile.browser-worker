@@ -1,0 +1,33 @@
+# Separate Chromium worker image.
+# Build from repository root:
+# docker build -f agent_ecosystem/Dockerfile.browser-worker -t notes-browser-worker .
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+
+WORKDIR /app/agent_ecosystem
+
+COPY agent_ecosystem/pyproject.toml ./pyproject.toml
+COPY agent_ecosystem/agent_ecosystem ./agent_ecosystem
+
+# Install the Playwright Node runtime dependency before invoking its CLI, then install Chromium and its remaining system libraries at build time.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip install --upgrade pip \
+    && python -m pip install -e ".[research-browser,service]" \
+    && python -m playwright install --with-deps chromium \
+    && useradd --create-home --uid 10002 browseruser \
+    && chown -R browseruser:browseruser /app /opt/ms-playwright
+
+USER 10002:10002
+
+EXPOSE 8020
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8020/health', timeout=3).read()" || exit 1
+
+CMD ["uvicorn", "agent_ecosystem.browser_worker_app:create_browser_worker_app", "--factory", "--host", "0.0.0.0", "--port", "8020"]
