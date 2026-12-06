@@ -126,7 +126,7 @@ the separate research evidence registry or provide automatic source search.
 
 The application adapter must call NOTES-MAKER's authenticated API/domain layer and return structured artifacts. It must not connect directly to the application database or bypass ownership, validation, or RLS rules. See `agent_ecosystem/integrations/notes_maker_contract.md`.
 
-The private service also exposes an authenticated generic task endpoint at
+The private service bounds request bodies to 256 KiB and also exposes an authenticated generic task endpoint at
 `POST /v1/tasks/run`. It is used for structured syllabus parsing, remedial
 learning and Dost replies. Requests require both the short-lived caller bearer
 token and the separate service token. The bearer token is checked for presence
