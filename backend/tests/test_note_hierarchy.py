@@ -679,3 +679,56 @@ def test_note_content_and_reading_progress_reject_oversized_or_boolean_values():
     with pytest.raises(ValidationError):
         NoteReadingProgressUpdate(percentage=True)
     assert NoteReadingProgressUpdate(percentage=100, status="completed").percentage == 100
+
+
+def test_syllabus_parsing_uses_agent_ecosystem_when_feature_is_enabled(
+    client, monkeypatch, settings_override
+):
+    from pydantic import SecretStr
+    from app.routes import note_hierarchy
+
+    settings_override(
+        agent_ecosystem_enabled=True,
+        agent_ecosystem_url="https://agents.example.test",
+        agent_ecosystem_service_token=SecretStr("s" * 40),
+    )
+    seen = {}
+
+    class FakeAgentClient:
+        def __init__(self, **kwargs):
+            seen["client_config"] = kwargs
+
+        async def run_task(self, *, goal, input, access_token):
+            seen["goal"] = goal
+            seen["input"] = input
+            seen["access_token"] = access_token
+            return {
+                "content": {
+                    "units": [{
+                        "title": "Unit 1: Basics",
+                        "topics": [{"title": "Introduction", "subtopics": []}],
+                    }]
+                },
+                "synthesis_metadata": {"verified": True},
+            }
+
+    async def unexpected_direct_llm(*_args, **_kwargs):
+        raise AssertionError("Direct backend LLM must not run when Agent Ecosystem is enabled")
+
+    monkeypatch.setattr(note_hierarchy, "AgentEcosystemClient", FakeAgentClient)
+    monkeypatch.setattr(note_hierarchy, "call_structured", unexpected_direct_llm)
+    authenticate(USER_A)
+    note_id = create_note(client, "Mathematics")
+
+    response = client.post(
+        f"/api/notes/{note_id}/syllabus",
+        headers={"Authorization": "Bearer validated-user-session"},
+        json={"text": "Unit 1: Basics\n- Introduction"},
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["units"][0]["topics"][0]["title"] == "Introduction"
+    assert seen["access_token"] == "validated-user-session"
+    assert seen["input"]["syllabus_text"] == "Unit 1: Basics\n- Introduction"
+    assert "validated-user-session" not in repr(seen["input"])
+    assert "output_contract" in seen["input"]
