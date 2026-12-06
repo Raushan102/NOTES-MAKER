@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -402,8 +403,8 @@ def create_app(
             raise HTTPException(status_code=401, detail="Unauthorized")
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="User authentication is required")
-        user_token = authorization[7:].strip()
-        if not user_token or " " in user_token:
+        bearer_value = authorization[7:].strip()
+        if not bearer_value or " " in bearer_value:
             raise HTTPException(status_code=401, detail="User authentication is required")
 
         # The JWT is used only as proof that the calling application request
@@ -426,10 +427,19 @@ def create_app(
                 raise HTTPException(status_code=502, detail="Agent task failed")
             if not isinstance(result, dict) or not isinstance(result.get("content"), dict):
                 raise HTTPException(status_code=502, detail="Agent task returned an invalid result")
-            return {
+            response_payload = {
                 "content": result["content"],
                 "synthesis_metadata": result.get("synthesis_metadata", {}),
             }
+            try:
+                response_size = len(
+                    json.dumps(response_payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                )
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=502, detail="Agent task returned non-JSON output") from exc
+            if response_size > 2_000_000:
+                raise HTTPException(status_code=502, detail="Agent task result exceeded the response limit")
+            return response_payload
         except asyncio.TimeoutError as exc:
             raise HTTPException(status_code=504, detail="Agent task timed out") from exc
         except HTTPException:
