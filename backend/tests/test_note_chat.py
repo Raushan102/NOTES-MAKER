@@ -263,70 +263,72 @@ def test_remedial_generation_uses_agent_ecosystem_and_backend_keeps_versioned_sa
     class FakeAgentClient:
         def __init__(self, **kwargs):
             seen["client_config"] = kwargs
+            seen["calls"] = []
 
         async def run_task(self, *, goal, input, access_token):
-            seen["goal"] = goal
-            seen["input"] = input
-            seen["access_token"] = access_token
-            return {
-                "content": {
-                    "remedial": {
-                        "title": "Understand the denominator",
-                        "sections": [
-                            {
-                                "purpose": "misconception",
-                                "heading": "What went wrong",
-                                "body": "The denominator does not tell how many parts were selected.",
-                                "example": "In 1/2, the 2 describes the equal parts in the whole.",
-                            },
-                            {
-                                "purpose": "counter_example",
-                                "heading": "Compare two fractions",
-                                "body": "A third and a half divide the same whole into different numbers of equal parts.",
-                                "example": "One of two equal parts is larger than one of four equal parts.",
-                            },
-                            {
-                                "purpose": "correct_idea",
-                                "heading": "Read the fraction",
-                                "body": "The numerator counts selected parts, while the denominator counts all equal parts.",
-                                "example": "Three of five equal parts is written as 3/5.",
-                            },
-                        ],
-                        "check_questions": [
-                            {
-                                "stem": "What does the denominator describe?",
-                                "options": [
-                                    {"text": "Total equal parts", "misunderstanding": None},
-                                    {"text": "Selected parts", "misunderstanding": "Confuses numerator and denominator."},
-                                    {"text": "The whole number only", "misunderstanding": "Ignores equal partitions."},
-                                    {"text": "The number of questions", "misunderstanding": "Confuses unrelated counts."},
-                                ],
-                                "correct_index": 0,
-                                "explanation": "The denominator counts all equal parts.",
-                                "difficulty": "easy",
-                            },
-                            {
-                                "stem": "In 3/5, what does 3 count?",
-                                "options": [
-                                    {"text": "All five parts", "misunderstanding": "Confuses numerator and denominator."},
-                                    {"text": "Selected parts", "misunderstanding": None},
-                                    {"text": "The number five", "misunderstanding": "Reads the denominator as numerator."},
-                                    {"text": "The whole object count", "misunderstanding": "Confuses parts with objects."},
-                                ],
-                                "correct_index": 1,
-                                "explanation": "The numerator counts the selected equal parts.",
-                                "difficulty": "easy",
-                            },
-                        ],
-                    },
-                    "answer_check": {"answers": [
-                        {"index": 0, "chosen_index": 0},
-                        {"index": 1, "chosen_index": 1},
-                    ]},
-                    "review": {"ok": True, "issues": []},
-                },
-                "synthesis_metadata": {"verified": True},
-            }
+            seen["calls"].append({
+                "goal": goal,
+                "input": input,
+                "access_token": access_token,
+            })
+            call_index = len(seen["calls"])
+            if call_index == 1:
+                return {"content": {
+                    "title": "Understand the denominator",
+                    "sections": [
+                        {
+                            "purpose": "misconception",
+                            "heading": "What went wrong",
+                            "body": "The denominator does not tell how many parts were selected.",
+                            "example": "In 1/2, the 2 describes the equal parts in the whole.",
+                        },
+                        {
+                            "purpose": "counter_example",
+                            "heading": "Compare two fractions",
+                            "body": "A third and a half divide the same whole into different numbers of equal parts.",
+                            "example": "One of two equal parts is larger than one of four equal parts.",
+                        },
+                        {
+                            "purpose": "correct_idea",
+                            "heading": "Read the fraction",
+                            "body": "The numerator counts selected parts, while the denominator counts all equal parts.",
+                            "example": "Three of five equal parts is written as 3/5.",
+                        },
+                    ],
+                    "check_questions": [
+                        {
+                            "stem": "What does the denominator describe?",
+                            "options": [
+                                {"text": "Total equal parts", "misunderstanding": None},
+                                {"text": "Selected parts", "misunderstanding": "Confuses numerator and denominator."},
+                                {"text": "The whole number only", "misunderstanding": "Ignores equal partitions."},
+                                {"text": "The number of questions", "misunderstanding": "Confuses unrelated counts."},
+                            ],
+                            "correct_index": 0,
+                            "explanation": "The denominator counts all equal parts.",
+                            "difficulty": "easy",
+                        },
+                        {
+                            "stem": "In 3/5, what does 3 count?",
+                            "options": [
+                                {"text": "All five parts", "misunderstanding": "Confuses numerator and denominator."},
+                                {"text": "Selected parts", "misunderstanding": None},
+                                {"text": "The number five", "misunderstanding": "Reads the denominator as numerator."},
+                                {"text": "The whole object count", "misunderstanding": "Confuses parts with objects."},
+                            ],
+                            "correct_index": 1,
+                            "explanation": "The numerator counts the selected equal parts.",
+                            "difficulty": "easy",
+                        },
+                    ],
+                }}
+            if call_index == 2:
+                # This blind checker receives only stems/options, never the answer key.
+                return {"content": {"answers": [
+                    {"index": 0, "chosen_index": 0},
+                    {"index": 1, "chosen_index": 1},
+                ]}}
+            return {"content": {"ok": True, "issues": []}}
 
     async def unexpected_direct_llm(*_args, **_kwargs):
         raise AssertionError("Direct backend LLM must not run when Agent Ecosystem is enabled")
@@ -340,6 +342,10 @@ def test_remedial_generation_uses_agent_ecosystem_and_backend_keeps_versioned_sa
     assert response.status_code == 201, response.text
     assert response.json()["version"] == 1
     assert len(response.json()["check_questions"]) == 2
-    assert seen["access_token"] == "validated-user-session"
-    assert "Confuses the denominator" in repr(seen["input"])
-    assert "validated-user-session" not in repr(seen["input"])
+    assert len(seen["calls"]) == 3
+    assert all(call["access_token"] == "validated-user-session" for call in seen["calls"])
+    assert "Confuses the denominator" in repr(seen["calls"][0]["input"])
+    blind_input = seen["calls"][1]["input"]
+    assert "correct_index" not in repr(blind_input)
+    assert "explanation" not in repr(blind_input)
+    assert all("validated-user-session" not in repr(call["input"]) for call in seen["calls"])
