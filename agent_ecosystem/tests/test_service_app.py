@@ -296,3 +296,60 @@ def test_service_settings_require_research_gateway_url_and_token_together():
             research_gateway_url="https://research.internal",
             research_gateway_token="short",
         )
+
+
+class GenericTaskBridge:
+    def __init__(self):
+        self.tasks = []
+
+        async def run(task):
+            self.tasks.append(task)
+            return {
+                "content": {"units": [{"title": "Unit 1", "topics": []}]},
+                "synthesis_metadata": {"verified": True},
+            }
+
+        self.task_runner = run
+
+
+@pytest.mark.asyncio
+async def test_generic_task_endpoint_requires_both_credentials_and_grants_no_tools():
+    bridge = GenericTaskBridge()
+    app = create_app(settings(), bridge_override=bridge)
+    transport = httpx.ASGITransport(app=app)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=transport, base_url="http://service") as client:
+            missing_service = await client.post(
+                "/v1/tasks/run",
+                headers={"Authorization": "Bearer short-lived-user-jwt"},
+                json={"goal": "Parse syllabus", "input": {"text": "Unit 1"}},
+            )
+            assert missing_service.status_code == 401
+
+            missing_user = await client.post(
+                "/v1/tasks/run",
+                headers={"X-Agent-Service-Token": "s" * 40},
+                json={"goal": "Parse syllabus", "input": {"text": "Unit 1"}},
+            )
+            assert missing_user.status_code == 401
+
+            response = await client.post(
+                "/v1/tasks/run",
+                headers={
+                    "Authorization": "Bearer short-lived-user-jwt",
+                    "X-Agent-Service-Token": "s" * 40,
+                },
+                json={
+                    "goal": "Parse a syllabus and return the requested JSON contract",
+                    "input": {"text": "Unit 1", "output_contract": {"type": "object"}},
+                },
+            )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["content"]["units"][0]["title"] == "Unit 1"
+    assert response.json()["synthesis_metadata"]["verified"] is True
+    assert len(bridge.tasks) == 1
+    task = bridge.tasks[0]
+    assert task.allowed_tools == frozenset()
+    assert task.retry_safe is False
+    assert "short-lived-user-jwt" not in repr(task.input)
