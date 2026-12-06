@@ -504,8 +504,22 @@ async def create_note_syllabus(
             )
     except Exception as exc:
         version.parse_status = "failed"
-        version.parse_error = str(getattr(exc, "message", "Syllabus parsing failed."))[:1000]
+        version.parse_error = (
+            "Agent Ecosystem syllabus parsing failed."
+            if isinstance(exc, AgentEcosystemError)
+            else str(getattr(exc, "message", "Syllabus parsing failed."))[:1000]
+        )
         db.commit()
+        if isinstance(exc, AgentEcosystemError):
+            raise HTTPException(
+                status_code=502,
+                detail="The Agent Ecosystem could not parse this syllabus. The saved syllabus source is available for retry.",
+            ) from exc
+        if settings.agent_ecosystem_enabled and isinstance(exc, ValidationError):
+            raise HTTPException(
+                status_code=502,
+                detail="The Agent Ecosystem returned a syllabus that did not match the required structure.",
+            ) from exc
         raise
 
     try:
