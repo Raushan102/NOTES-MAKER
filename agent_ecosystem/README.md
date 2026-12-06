@@ -126,15 +126,18 @@ the separate research evidence registry or provide automatic source search.
 
 The application adapter must call NOTES-MAKER's authenticated API/domain layer and return structured artifacts. It must not connect directly to the application database or bypass ownership, validation, or RLS rules. See `agent_ecosystem/integrations/notes_maker_contract.md`.
 
-The private service bounds request bodies to 256 KiB and also exposes an authenticated generic task endpoint at
-`POST /v1/tasks/run`. It is used for structured syllabus parsing, remedial
-learning and Dost replies. Requests require both the short-lived caller bearer
-token and the separate service token. The bearer token is checked for presence
-at this private boundary but is never placed in the Task, model context,
-checkpoint store or logs. Generic tasks receive no tool grants. NOTES-MAKER
-validates every returned object and remains the only component that writes
-application data. Topic-note generation continues to use its dedicated
-version-checked bridge and save receipt.
+The private service bounds request bodies to 256 KiB and exposes a generic task
+endpoint at `POST /v1/tasks/run`. The backend uses it for structured syllabus
+parsing, remedial learning and Dost replies. Each request carries the caller's
+Bearer header plus the separate service token. The service verifies the
+service token and checks that a Bearer value is present; it does not independently
+validate the user's JWT. The backend authenticates that user before forwarding
+the request, and the private service must remain reachable only by trusted
+backend infrastructure. The Bearer value is never placed in the Task, model
+context, checkpoint store or logs. Generic tasks receive no tool grants.
+NOTES-MAKER validates every returned object and remains the only component
+that writes application data. Topic-note generation continues to use its
+dedicated version-checked bridge and save receipt.
 
 The complete build-to-test procedure, including local setup, real-provider opt-in, private service wiring, evidence checks, browser isolation, and end-to-end acceptance criteria, is documented in [TESTING.md](TESTING.md).
 
