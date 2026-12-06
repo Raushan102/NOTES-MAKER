@@ -403,8 +403,7 @@ def create_app(
             raise HTTPException(status_code=401, detail="Unauthorized")
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="User authentication is required")
-        bearer_value = authorization[7:].strip()
-        if not bearer_value or " " in bearer_value:
+        if not authorization[7:].strip() or " " in authorization[7:].strip():
             raise HTTPException(status_code=401, detail="User authentication is required")
 
         # The JWT is used only as proof that the calling application request
