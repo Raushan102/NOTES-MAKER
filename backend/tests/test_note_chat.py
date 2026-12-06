@@ -340,7 +340,7 @@ def test_remedial_generation_uses_agent_ecosystem_and_backend_keeps_versioned_sa
         headers={"Authorization": "Bearer validated-user-session"},
     )
     assert response.status_code == 201, response.text
-    assert response.json()["version"] == 1
+    assert response.json()["remedial_version"] == 1
     assert len(response.json()["check_questions"]) == 2
     assert len(seen["calls"]) == 3
     assert all(call["access_token"] == "validated-user-session" for call in seen["calls"])
