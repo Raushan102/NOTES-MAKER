@@ -35,6 +35,7 @@ from .runtime import build_default_agent_runtime
 from .browser_worker_client import BrowserWorkerClient
 from .remote_research_search import RemoteResearchSearchClient
 from .policy import ToolDefinition
+from .tasks import Task
 from .tools import ToolContext, ToolExecutor
 from .research import canonicalize_source_url
 
@@ -278,6 +279,13 @@ def build_generation_bridge(settings: ServiceSettings) -> NotesMakerGenerationBr
     )
 
 
+class RunTaskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    goal: str = Field(min_length=1, max_length=12_000)
+    input: dict[str, Any]
+
+
 class GenerateTopicRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -378,6 +386,54 @@ def create_app(
     @app.get("/health")
     async def health():
         return {"status": "ok"}
+
+    @app.post("/v1/tasks/run")
+    async def run_task(
+        payload: RunTaskRequest,
+        authorization: str | None = Header(default=None),
+        x_agent_service_token: str | None = Header(default=None),
+    ):
+        if not x_agent_service_token or not hmac.compare_digest(
+            x_agent_service_token.encode("utf-8"),
+            chosen_settings.service_token.encode("utf-8"),
+        ):
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        if not authorization or not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=401, detail="User authentication is required")
+        user_token = authorization[7:].strip()
+        if not user_token or " " in user_token:
+            raise HTTPException(status_code=401, detail="User authentication is required")
+
+        # The JWT is used only as proof that the calling application request
+        # was authenticated. It is deliberately excluded from Task.input,
+        # model prompts, logs, and checkpoint state. This generic endpoint
+        # grants no tools; domain persistence remains in NOTES-MAKER.
+        task = Task(
+            goal=payload.goal,
+            input=payload.input,
+            allowed_tools=frozenset(),
+            retry_safe=False,
+        )
+        try:
+            async with app.state.semaphore:
+                result = await asyncio.wait_for(
+                    app.state.bridge.task_runner(task),
+                    timeout=chosen_settings.task_timeout_seconds,
+                )
+            if isinstance(result, FailureReport):
+                raise HTTPException(status_code=502, detail="Agent task failed")
+            if not isinstance(result, dict) or not isinstance(result.get("content"), dict):
+                raise HTTPException(status_code=502, detail="Agent task returned an invalid result")
+            return {
+                "content": result["content"],
+                "synthesis_metadata": result.get("synthesis_metadata", {}),
+            }
+        except asyncio.TimeoutError as exc:
+            raise HTTPException(status_code=504, detail="Agent task timed out") from exc
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail="Agent task failed") from exc
 
     @app.post("/v1/notes/{note_id}/topics/{topic_id}/generate")
     async def generate_topic(
