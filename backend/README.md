@@ -77,7 +77,7 @@ returned by the API.
 
 ### Optional Agent Ecosystem service
 
-Private topic-note generation can be delegated to the separate Agent Ecosystem service.
+All private structured-notes AI operations can be delegated to the separate Agent Ecosystem service.
 Keep `AGENT_ECOSYSTEM_ENABLED=false` until both services have been configured.
 For local development, set these values in `.env`:
 
