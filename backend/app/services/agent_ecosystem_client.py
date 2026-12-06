@@ -131,8 +131,8 @@ class AgentEcosystemClient:
             encoded = json.dumps(input, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         except (TypeError, ValueError) as exc:
             raise ValueError("Task input must contain valid JSON values") from exc
-        if len(encoded.encode("utf-8")) > 48_000:
-            raise ValueError("Agent task input exceeds the configured request limit")
+        if len(encoded.encode("utf-8")) > 200_000:
+            raise ValueError("Agent task input exceeds the configured 200 KB request limit")
 
         headers = {
             "Authorization": f"Bearer {access_token}",
