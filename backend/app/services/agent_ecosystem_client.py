@@ -6,6 +6,7 @@ request. It is never persisted in a job row, checkpoint, or log.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from typing import Any
 from urllib.parse import urlsplit
 
