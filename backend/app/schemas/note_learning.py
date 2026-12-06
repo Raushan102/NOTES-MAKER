@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.schemas.quiz import AnswerCheckOutput, Question
+from app.schemas.quiz import Question
 
 
 class NoteRemedialSection(BaseModel):
