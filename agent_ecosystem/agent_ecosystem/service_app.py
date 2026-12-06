@@ -382,7 +382,7 @@ def create_app(
         openapi_url=None,
     )
 
-    app.add_middleware(RequestBodyLimitMiddleware, max_bytes=64 * 1024)
+    app.add_middleware(RequestBodyLimitMiddleware, max_bytes=256 * 1024)
 
     @app.get("/health")
     async def health():
