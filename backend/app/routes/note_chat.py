@@ -6,12 +6,13 @@ import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
+from app.config import get_settings
 from app.db import get_user_db
 from app.errors import AIError
 from app.llm import prompts, retry
@@ -26,6 +27,7 @@ from app.note_models import (
 from app.schemas.note_chat import NoteChatRequest
 from app.services.limits import limiter
 from app.services.note_generation_jobs import owner_session
+from app.services.agent_ecosystem_client import AgentEcosystemClient, AgentEcosystemError
 from app.sse import SSE_HEADERS, sse
 
 logger = logging.getLogger("app.note_chat")
@@ -182,6 +184,7 @@ def _save_message(
 async def note_chat(
     note_id: int,
     payload: NoteChatRequest,
+    request: Request,
     user: dict = Depends(get_current_user),
     db: Session = Depends(get_user_db),
 ) -> StreamingResponse:
@@ -224,13 +227,61 @@ async def note_chat(
     async def events() -> AsyncIterator[str]:
         pieces: list[str] = []
         try:
-            async for piece in retry.stream_chat("chat", system_prompt, user_prompt):
-                pieces.append(piece)
-                yield sse("chat.token", {"token": piece})
+            if get_settings().agent_ecosystem_enabled:
+                authorization = request.headers.get("authorization", "")
+                scheme, separator, access_token = authorization.partition(" ")
+                if not separator or scheme.casefold() != "bearer" or not access_token.strip():
+                    yield sse("chat.error", {"message": "A valid sign-in is required.", "reason": "unauthorized"})
+                    return
+                settings = get_settings()
+                client = AgentEcosystemClient(
+                    base_url=settings.agent_ecosystem_url,
+                    service_token=settings.agent_ecosystem_service_token.get_secret_value(),
+                    timeout_seconds=settings.agent_ecosystem_timeout_seconds,
+                )
+                agent_result = await client.run_task(
+                    goal=(
+                        NOTE_CHAT_SYSTEM
+                        + "\n\nAnswer the student's latest message using the supplied private note context and conversation. "
+                        "Return a JSON object with one string field named reply. Do not claim to perform application actions."
+                    ),
+                    input={
+                        "private_note_context": context,
+                        "conversation": history_lines,
+                        "latest_student_message": payload.message.strip(),
+                        "output_contract": {
+                            "type": "object",
+                            "properties": {"reply": {"type": "string", "minLength": 1, "maxLength": 8000}},
+                            "required": ["reply"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    access_token=access_token.strip(),
+                )
+                reply_value = agent_result["content"].get("reply")
+                if not isinstance(reply_value, str) or not reply_value.strip() or len(reply_value) > 8000:
+                    yield sse("chat.error", {"message": "Dost returned an invalid reply.", "reason": "invalid_output"})
+                    return
+                pieces.append(reply_value.strip())
+                # Preserve the existing SSE contract; the ecosystem runtime
+                # returns a verified complete response rather than token streaming.
+                yield sse("chat.token", {"token": pieces[-1]})
+            else:
+                async for piece in retry.stream_chat("chat", system_prompt, user_prompt):
+                    pieces.append(piece)
+                    yield sse("chat.token", {"token": piece})
         except AIError as exc:
             from app.llm.reasons import log_fallback, reason_code
             log_fallback(logger, "private note chat", exc)
             yield sse("chat.error", {"message": exc.message, "reason": reason_code(exc)})
+            return
+        except AgentEcosystemError:
+            logger.warning("Agent Ecosystem chat request failed for private note %s", note_id)
+            yield sse("chat.error", {"message": "Dost is temporarily unavailable. Please try again.", "reason": "agent_service_unavailable"})
+            return
+        except Exception:
+            logger.exception("Agent Ecosystem chat failed for private note %s", note_id)
+            yield sse("chat.error", {"message": "Dost could not prepare a reply. Please try again.", "reason": "agent_task_failed"})
             return
 
         reply = "".join(pieces).strip()
