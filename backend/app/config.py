@@ -59,7 +59,8 @@ class Settings(BaseSettings):
     # Database and local extras
     database_url: str = "sqlite:///./notes_maker.db"
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
-    auto_load_seed: bool = True
+    auto_load_seed: bool = False
+    enable_legacy_demo_api: bool = False
 
     @model_validator(mode="after")
     def _thresholds_in_order(self) -> "Settings":

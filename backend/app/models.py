@@ -8,6 +8,7 @@ from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Date,
     DateTime,
@@ -25,6 +26,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 
 STUDENT_ID = "demo"
+
+ID_TYPE = BigInteger().with_variant(Integer, "sqlite")
 
 CONTENT_KINDS = ("notes", "lesson", "questions", "remedial")
 CONTENT_STATUSES = ("approved", "fallback", "hidden")
@@ -220,9 +223,12 @@ class UserNote(Base):
     """A private JSON note document owned by one Supabase Auth user."""
 
     __tablename__ = "user_notes"
-    __table_args__ = (Index("ix_user_notes_owner_created", "owner_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_user_notes_owner_created", "owner_id", "created_at"),
+        UniqueConstraint("id", "owner_id", name="uq_user_notes_id_owner"),
+    )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     note_data: Mapped[dict] = mapped_column(JSON, nullable=False)

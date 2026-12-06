@@ -1,17 +1,25 @@
 # Notes Maker backend
 
-The backend of an AI personal tutor demo for data structures and algorithms. A
-student pastes a syllabus and gets topics; for each topic they get short notes,
-an animated step-by-step lesson, a five-question quiz, remedial notes when they
-are weak, and a chat buddy called Dost.
+The backend for a private, subject-independent AI study-notes application. Each authenticated user can create separate subject notes, parse a syllabus into a hierarchy, generate versioned topic notes and quizzes, track reading and learning progress, practise across topics, receive remedial explanations, and chat with Dost.
 
 The animation steps are never written by the AI. They come from tracers: plain
 Python that runs the real algorithm and records every step (line number,
 variables, what to draw, one fact). The AI writes only the notes, the narration
 sentence of each step, the quiz questions and the chat replies.
 
-Everything works without an AI key: the prepared seed content is served, and a
-generation that fails falls back to it.
+The private subject-note flow does not use demo seed content. The legacy demo
+flow can still use seed fallback when explicitly enabled.
+
+## Database migrations
+
+For Supabase PostgreSQL, apply `migrations/001_user_notes_rls.sql` through
+`migrations/012_force_private_note_rls.sql` in numerical order before starting
+this backend. Migration 012 forces row-level security on every private-note
+table; the API reapplies the authenticated database role and JWT claims at the
+start of each transaction, including transactions opened after a commit. The
+backend checks the migration marker at startup and refuses an outdated schema.
+Do not run these migrations against a production project until its backup and
+migration window are prepared.
 
 ## Requirements
 
@@ -29,8 +37,9 @@ cp .env.example .env
 ```
 
 The server listens on http://localhost:8000. The database (`notes_maker.db`) is
-created on first start, and an empty database is filled with the four demo
-topics and their seed content.
+created on first start. It starts empty by default: demo topics and seed content
+are never inserted automatically. To opt into the legacy demo only, set
+`AUTO_LOAD_SEED=true` in `.env` or run the explicit seed command below.
 
 Fill in `.env` to use the AI:
 
@@ -84,11 +93,13 @@ so it can never disagree with the tracer.
 
 ## API
 
-Base URL: `http://localhost:8000/api`. The legacy syllabus, topic, quiz, chat
-and performance endpoints below still use the shared demo student and are not
-yet protected by login. Supabase authentication and private per-user JSON
-storage are documented in the Supabase section below. Interactive docs are at
-http://localhost:8000/docs.
+Base URL: `http://localhost:8000/api`. The authenticated, owner-scoped `/notes`
+APIs are the default application surface. The legacy global syllabus, topic,
+quiz, chat and performance endpoints in the table below are disabled by default
+because they use a shared demo student. Enable them only for backward-compatible
+local testing with `ENABLE_LEGACY_DEMO_API=true`. Keep
+`AUTO_LOAD_SEED=false` unless you explicitly want the old sample content.
+Interactive docs are at http://localhost:8000/docs.
 
 Errors look like `{"detail": "...", "code": "..."}`.
 
@@ -425,7 +436,7 @@ All settings live in `.env`; see `.env.example` for the full list.
 | `USE_SEED_FALLBACK` | `true` | Use the seed content when generation fails |
 | `DATABASE_URL` | `sqlite:///./notes_maker.db` | Database |
 | `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed browser origins |
-| `AUTO_LOAD_SEED` | `true` | Load the seed into an empty database at startup |
+| `AUTO_LOAD_SEED` | `false` | Explicitly opt into loading legacy demo seed data at startup |
 
 ## Project layout
 
@@ -588,12 +599,29 @@ All four endpoints require `Authorization: Bearer <access_token>`. Each record
 is assigned the authenticated Supabase user ID by the backend; clients cannot
 choose an owner ID. Queries also filter by owner ID.
 
-After the first backend startup has created the `user_notes` table, run
-`backend/migrations/001_user_notes_rls.sql` in **Supabase Dashboard → SQL
-Editor**. This enables RLS, ties records to `auth.users`, and grants the
-`authenticated` role only the required table operations. For PostgreSQL
-requests, the backend switches to the `authenticated` role and sets the
-verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
+Before starting this backend version against Supabase PostgreSQL, run these
+migration files in order in **Supabase Dashboard → SQL Editor**:
+
+1. `backend/migrations/001_user_notes_rls.sql`
+2. `backend/migrations/002_structured_user_notes.sql`
+3. `backend/migrations/003_note_relationship_integrity.sql`
+4. `backend/migrations/004_note_history_and_constraints.sql`
+5. `backend/migrations/005_note_generation_jobs.sql`
+6. `backend/migrations/006_note_quiz_attempts.sql`
+7. `backend/migrations/007_note_topic_performance_and_remedial.sql`
+8. `backend/migrations/008_note_scoped_dost_chat.sql`
+9. `backend/migrations/009_private_note_quiz_answer_keys.sql`
+10. `backend/migrations/010_note_practice_tests.sql`
+11. `backend/migrations/011_note_remedial_quiz_attempts.sql`
+12. `backend/migrations/012_force_private_note_rls.sql`\n13. `backend/migrations/013_dost_mcp_edit_proposals.sql`
+
+These migrations create and secure the private-note tables, associate each
+content revision with the syllabus version under which it was created, harden
+hierarchy constraints, owner-scoped generation jobs and progress events, server-graded quiz attempts, revision-specific performance, remedial content, private note chat, multi-topic practice tests and private answer-key storage.
+PostgreSQL startup does not create those tables automatically; it checks that
+migration level 12 has been recorded and fails closed if the required schema is missing. For
+PostgreSQL requests, the backend switches to the `authenticated` role and sets
+the verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
 
 The existing demo topic, quiz, chat and syllabus routes have not all been
 migrated to per-user ownership yet. The private `/api/notes` API is isolated;
@@ -631,10 +659,11 @@ Start the API:
 uvicorn app.main:app --reload
 ```
 
-The first startup creates the database tables. Then run
-`backend/migrations/001_user_notes_rls.sql` in the Supabase SQL Editor before
-testing private note operations. Keep the API running while using the Postman
-collection.
+For Supabase PostgreSQL, run migrations 001 through 012 in order in the SQL
+Editor before starting this backend version. PostgreSQL startup creates only
+legacy demo tables; private-note tables are migration-managed and startup
+refuses to run if the migration marker is missing. Keep the API running while
+using the Postman collection.
 
 To run the offline automated test suite from the `backend` folder:
 
@@ -645,3 +674,250 @@ pytest
 The automated tests use temporary SQLite and mocked Supabase calls; they do
 not prove that the real Supabase project, PostgreSQL RLS policies or Postman
 requests work. Those still need a live integration test.
+
+
+## Structured private subject notes
+
+The private note API stores one independent note per authenticated Supabase user. A note can contain multiple syllabus versions, ordered units, nested topics/subtopics, versioned topic content, and per-user reading progress.
+
+### Create a subject note
+
+```http
+POST /api/notes
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+```json
+{
+  "title": "Computer Graphics",
+  "subject": "Computer Graphics",
+  "language": "en",
+  "description": "Semester study notes",
+  "instructions": {
+    "explanation_level": "beginner",
+    "include_examples": true,
+    "include_diagrams": true
+  }
+}
+```
+
+### Add or replace a syllabus version
+
+```http
+POST /api/notes/{note_id}/syllabus
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+```json
+{
+  "text": "Unit 1: Introduction\n- Raster graphics\n- Resolution\nUnit 2: Transformations\n- Translation",
+  "source_type": "pasted_text"
+}
+```
+
+The backend parses the syllabus into a hierarchy. Topics are created with `pending` generation status and no content. Repeated syllabus submissions create new versions; unchanged topics keep their stable topic IDs and existing content. Previous syllabus source text and tree placements remain available.
+
+### Read the structure and history
+
+- `GET /api/notes/{note_id}/structure` — latest successfully parsed syllabus and its nested hierarchy.
+- `GET /api/notes/{note_id}/structure?version=1` — a previous syllabus tree.
+- `GET /api/notes/{note_id}/syllabus-versions` — version summaries.
+- `GET /api/notes/{note_id}/syllabus-versions/{version}` — original source text and saved instruction snapshot.
+- `GET /api/notes/{note_id}/topics/{topic_id}` — one topic and its current content.
+- `GET /api/notes/{note_id}/topics/{topic_id}/lesson` — build a guided, subject-neutral lesson from the current approved content revision. Sections become ordered learning steps; questions are returned without answer keys. Exact registered algorithm topics also receive a deterministic trace from the built-in, allowlisted Python tracer; other subjects receive no invented animation. Add `?content_version=1` to open a historical lesson revision.
+- `GET /api/notes/{note_id}/topics/{topic_id}/versions` — content revision history.
+
+### Save a topic revision
+
+```http
+PUT /api/notes/{note_id}/topics/{topic_id}/content
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+```json
+{
+  "expected_version": 0,
+  "change_source": "user",
+  "change_summary": "Initial notes",
+  "content": {
+    "introduction": "Raster graphics represent images as a grid of pixels.",
+    "sections": [],
+    "important_questions": []
+  }
+}
+```
+
+`expected_version` is required. The backend uses an atomic version check and returns HTTP 409 if another update has already changed the topic. This is the safety mechanism intended for future DOST/MCP edits too. DOST-sourced edits must also include a non-empty `change_summary`, which is stored with the authenticated editor and new content revision.
+
+### Generate notes and quiz for a topic
+
+```http
+POST /api/notes/{note_id}/topics/{topic_id}/generate
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+Send an empty JSON object to generate the topic for the first time:
+
+```json
+{}
+```
+
+The job uses the note's subject, language, current unit/topic path and saved
+instruction snapshot. It creates study notes and five multiple-choice questions,
+then independently checks the quiz answers and reviews the generated material.
+It does not use the legacy demo seed content or assume a computer-science subject.
+
+The response includes a job ID. Follow its status and replayable progress events:
+
+- `GET /api/notes/{note_id}/generation-jobs/{job_id}`
+- `GET /api/notes/{note_id}/generation-jobs/{job_id}/events`
+
+If content already exists, generation returns the existing revision instead of
+replacing it. Send `{"force": true}` to create a new revision. Repeating the
+request while a job is active returns that same job ID, so a lost HTTP response
+does not create a second job. A failed regeneration leaves the previous content
+revision intact. If the syllabus or topic changes while generation is running,
+the result is rejected rather than saved against the wrong syllabus version.
+
+Queued jobs are resumed when the backend starts. An in-flight job that has not
+updated its progress for ten minutes is treated as interrupted and marked
+failed, so the topic can be retried without losing earlier content.
+
+
+### Take a quiz and review an attempt
+
+- `GET /api/notes/{note_id}/topics/{topic_id}/quiz` returns question text and options only. It never returns the correct option or explanation before submission.
+- `POST /api/notes/{note_id}/topics/{topic_id}/quiz/attempts` submits answers and returns the server-calculated score, correct options, explanations and any matching misconception feedback.
+- `GET /api/notes/{note_id}/topics/{topic_id}/quiz/attempts` lists this owner's attempts; add `?content_version=2` to filter one revision.
+- `GET /api/notes/{note_id}/topics/{topic_id}/quiz/attempts/{attempt_id}` retrieves that owner's saved attempt.
+
+Submit zero-based question indexes and option indexes. Omitted questions count as unanswered. An optional UUID `idempotency_key` makes retries safe: repeating the same request returns the original attempt, while reusing the key with different answers returns HTTP 409. An optional `content_version` lets a student explicitly attempt a historical quiz revision; without it, the topic must belong to the current syllabus. Attempts are permanently tied to the exact content revision used for grading.
+
+Example:
+
+```json
+{
+  "answers": {"0": 2, "1": 0, "2": 3},
+  "idempotency_key": "e8c4b9c1-1a27-4d51-a0b0-8dd63cda0e7a"
+}
+```
+
+
+### Topic performance and remedial learning
+
+- `GET /api/notes/{note_id}/performance` returns learning metrics for every topic and content revision in the note.
+- `GET /api/notes/{note_id}/topics/{topic_id}/performance` returns the selected topic's revision history; add `?content_version=2` to filter one revision.
+- Performance is kept separate for each content revision, so a newly generated quiz does not mix its results with an older quiz. Scores use the latest ten answers with the same recency weighting as the original learning rules. A topic is marked weak after at least three answers below the configured threshold, and mastered after at least five answers above the configured threshold.
+- `POST /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/submit` — server-grade the remedial quiz for the current topic content revision. Explanations and correct answers are returned only after submission. An optional idempotency key makes retries safe.
+- `GET /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/attempts` — list the authenticated owner's attempts for that exact remedial revision.
+- `GET /api/notes/{note_id}/topics/{topic_id}/remedial/{remedial_version}/attempts/{attempt_id}` — retrieve one of the authenticated owner's submitted remedial attempts.
+- Add `?content_version=1` to any of these three routes to select a historical topic-content revision. Without it, the route uses the topic's current content revision, so remedial version numbers from different source revisions cannot be confused.
+- `POST /api/notes/{note_id}/topics/{topic_id}/remedial/generate?content_version=1` generates focused remedial material only when that exact revision is marked weak. The generation uses the student's actual incorrect answers and saved subject/language instructions, then independently checks the two follow-up questions and reviews the material.
+- `GET /api/notes/{note_id}/topics/{topic_id}/remedial?content_version=1` retrieves the latest remedial revision for that topic content version.
+
+Remedial notes are stored separately from the approved topic notes and quiz. Regenerating them creates another remedial revision; it never overwrites the original study material. The follow-up questions are returned without their answer keys.
+
+
+
+### Multi-topic practice tests
+
+- `POST /api/notes/{note_id}/practice-tests` creates one test across 1–20 selected topic IDs from the note's current syllabus. It captures the topic content revision and safe question text at test creation.
+- `GET /api/notes/{note_id}/practice-tests` lists recent tests for the note. `GET /api/notes/{note_id}/practice-tests/{test_id}` retrieves one test. Before submission, it contains only question stems and option text; answer keys remain in the private schema.
+- `POST /api/notes/{note_id}/practice-tests/{test_id}/submit` accepts an `answers` object keyed by zero-based question index. The server grades the entire test, returns explanations after submission, records per-topic attempts, and refreshes each topic's revision-specific learning performance.
+- Test submissions are idempotent. Repeating a submission returns the already-saved result rather than grading twice. A test remains tied to the exact topic content versions used when it was created, even if the syllabus changes later.
+- Test sessions, answers and results are owner-scoped. The session's pre-submission question snapshot contains no answer key.
+
+### Private Dost chat
+
+- `POST /api/notes/{note_id}/chat` streams a Dost reply using server-supplied note context. Send `{"message":"Explain this simply","topic_id":123}` to discuss a specific topic, or omit `topic_id` for a general conversation about that note.
+- `GET /api/notes/{note_id}/chat/history` returns the last 30 messages for the note-level conversation. Add `?topic_id=123` to retrieve that topic's separate conversation.
+- Chat context includes the note's subject, language, learner level, saved instructions, and (when a topic is selected) its latest approved notes, latest remedial explanation, and revision-specific learning performance.
+- Conversations are isolated by owner, note and selected topic. Topic conversations do not leak into another topic's history. A note chat cannot read another user's note.
+- Dost is read-only. It can explain and clarify material but cannot modify notes, change syllabi, update reading progress or submit quizzes. Those actions remain explicit API operations.
+
+Migration 008 creates the private chat-message table with same-note foreign keys and owner-only RLS policies. Migration 009 moves topic and remedial quiz answer keys into the non-exposed PostgreSQL `private` schema and removes them from public note JSON. Migration 010 adds owner-scoped multi-topic practice-test sessions. Migration 011 adds owner-scoped, revision-specific remedial quiz attempts. Migration 012 forces RLS on every private-note table, including chat, practice-test and remedial-attempt tables.
+
+
+### DOST MCP server
+
+DOST runs as a dedicated official Model Context Protocol Streamable HTTP
+server on port `8001` (default endpoint `http://127.0.0.1:8001/mcp`). Start the
+normal API in one terminal, then start the MCP server from the `backend` folder
+in a second terminal:
+
+```powershell
+python -m app.mcp_server
+```
+
+MCP clients must send
+the same Supabase access token used by the REST API:
+
+```http
+Authorization: Bearer <supabase_access_token>
+```
+
+The server validates that token against Supabase Auth on every tool call. It
+does not accept an owner ID as a tool argument and does not expose direct SQL
+or database access.
+
+Available tools:
+
+- `search_notes(query, limit)` — search only the authenticated user's notes.
+- `get_topic_content(note_id, topic_id)` — read one topic from that user's current syllabus. Quiz answer keys are never returned.
+- `propose_note_update(...)` — save a short-lived proposal and return an exact preview and proposal ID. This tool never edits topic content.
+
+The application confirms a proposal through the authenticated REST endpoint
+`POST /api/notes/{note_id}/edit-proposals/{proposal_id}/confirm` with
+`{"confirm": true}`. This endpoint is deliberately not exposed as an MCP tool:
+only the application's explicit user-confirmation action should call it. The
+future frontend must show the full preview and require the user to press Confirm.
+
+Proposals expire after ten minutes, are bound to the authenticated owner,
+note, topic and expected content version, and can be confirmed only once.
+The final save uses the existing atomic topic-version check and creates a
+normal immutable content revision with `change_source=dost` and the supplied
+audit summary. A stale proposal is rejected instead of overwriting newer work.
+Migration 013 must be applied after migrations 001–012 before connecting to
+Supabase PostgreSQL. SQLite development creates the proposal table on startup.
+
+This is an MCP server transport and tool implementation. A desktop/IDE MCP
+client or the future in-app DOST agent still needs to connect to this endpoint
+and forward the signed-in user's access token. The frontend confirmation UI
+is not yet connected; until then, proposals remain pending and no edits are saved.
+
+### Reading progress
+
+- `PUT /api/notes/{note_id}/topics/{topic_id}/reading-progress` — save percentage, status and last section.
+- `GET /api/notes/{note_id}/reading-progress` — list this user's progress for the note.
+- `GET /api/notes/{note_id}/reading-events` — recent reading activity for charts/history.
+
+The structure response also includes a derived `progress_summary` with topic counts and average reading percentage. It is calculated from the current topic tree and the authenticated note owner's progress; it is not stored as a second source of truth.
+
+Reading progress and reading events are stored separately from generated topic content.
+
+### Database migration
+
+For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001 through 012 in order in the
+Supabase SQL Editor. Migration 003 adds composite foreign keys that ensure
+units, topic placements, content revisions and reading progress cannot connect
+records belonging to different notes or syllabus versions. Migration 004 links
+content revisions to the syllabus version that produced them and adds unique
+position constraints for root and nested topics. Migration 005 adds durable
+owner-scoped generation jobs and replayable progress events with RLS. Migration 006
+adds owner-scoped quiz attempts and server-graded results with RLS. Migration 007
+adds per-revision performance aggregates and separately versioned remedial content.
+Migration 012 forces RLS on all private-note tables. Migration 013 adds durable, owner-scoped DOST edit proposals with a ten-minute expiry and forced RLS. The backend reapplies the authenticated role and verified JWT claims at the start of every database transaction, including after commits. The backend checks migration level 13 before serving requests. Do not run these migrations against a live
+database until the schema has been reviewed and backed up.
+
+The legacy `POST /api/syllabus` and global `/api/topics` endpoints are still the old demo-learning flow; they have not yet been migrated to this private subject-note model. The frontend is not connected to the private-note generation API yet.
+
+
+### Quiz answer-key storage
+
+Quiz question text and option labels remain in the public note content, but correct options, explanations and distractor-misconception metadata are stored separately in PostgreSQL's `private.note_topic_quiz_answer_keys` table. Migration 009 moves existing topic and remedial quiz keys and sanitizes the JSON already stored in public content tables. The backend recombines the private key only while grading a submission.
+
+**Keep the PostgreSQL `private` schema out of Supabase's exposed API schemas.** The application grants its authenticated database role the minimum table access needed for server-side grading, but the schema is deliberately not exposed through PostgREST. The SQLite development database maps this table into its local schema for tests.

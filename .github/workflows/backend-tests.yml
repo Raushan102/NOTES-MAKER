@@ -1,0 +1,250 @@
+name: Backend tests
+
+on:
+  push:
+    branches:
+      - main
+      - feature/structured-user-notes
+      - fix/structured-notes-hardening
+  pull_request:
+    branches:
+      - main
+      - feature/structured-user-notes
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile application
+        run: python -m compileall -q app
+      - name: Run test suite
+        run: pytest -v
+      - name: Prepare local Supabase auth schema
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE SCHEMA auth;
+          CREATE TABLE auth.users (id UUID PRIMARY KEY);
+          CREATE FUNCTION auth.uid() RETURNS UUID
+          LANGUAGE sql STABLE AS $$ SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::UUID $$;
+          GRANT USAGE ON SCHEMA auth TO authenticated;
+          GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated;
+          SQL
+      - name: Validate PostgreSQL migrations and quiz-key backfill
+        env:
+          PGPASSWORD: postgres
+        run: |
+          for migration in migrations/001_user_notes_rls.sql migrations/002_structured_user_notes.sql migrations/003_note_relationship_integrity.sql migrations/004_note_history_and_constraints.sql migrations/005_note_generation_jobs.sql migrations/006_note_quiz_attempts.sql migrations/007_note_topic_performance_and_remedial.sql migrations/008_note_scoped_dost_chat.sql; do
+            psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$migration"
+          done
+          # Create one old-format topic quiz and remedial quiz so migration 009
+          # must move their answer keys and sanitize the public JSON.
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            v_owner UUID := '11111111-1111-4111-8111-111111111111';
+            v_note BIGINT;
+            v_syllabus BIGINT;
+            v_unit BIGINT;
+            v_topic BIGINT;
+          BEGIN
+            INSERT INTO auth.users(id) VALUES (v_owner) ON CONFLICT DO NOTHING;
+            INSERT INTO public.user_notes(owner_id, title, note_data)
+            VALUES (v_owner, 'Migration fixture', '{"metadata":{"subject":"Testing"}}'::jsonb)
+            RETURNING id INTO v_note;
+            INSERT INTO public.note_syllabus_versions(
+              note_id, version, raw_text, parse_status, parsed_at
+            ) VALUES (v_note, 1, 'Unit 1: Example', 'completed', now())
+            RETURNING id INTO v_syllabus;
+            INSERT INTO public.note_units(note_id, syllabus_version_id, title, position)
+            VALUES (v_note, v_syllabus, 'Unit 1', 0)
+            RETURNING id INTO v_unit;
+            INSERT INTO public.note_topics(note_id, stable_key, title, generation_status, content_version)
+            VALUES (v_note, 'example-topic', 'Example Topic', 'completed', 1)
+            RETURNING id INTO v_topic;
+            INSERT INTO public.note_topic_placements(
+              note_id, syllabus_version_id, unit_id, topic_id, title, position
+            ) VALUES (v_note, v_syllabus, v_unit, v_topic, 'Example Topic', 0);
+            INSERT INTO public.note_topic_content_versions(
+              note_id, topic_id, syllabus_version_id, version, content, changed_by
+            ) VALUES (
+              v_note, v_topic, v_syllabus, 1,
+              '{"notes":{"title":"Example"},"questions":{"questions":[{"stem":"Topic question","options":[{"text":"A","misunderstanding":"Wrong A"},{"text":"B","misunderstanding":null},{"text":"C","misunderstanding":"Wrong C"},{"text":"D","misunderstanding":"Wrong D"}],"correct_index":1,"explanation":"B is correct.","difficulty":"easy"}]}}'::jsonb,
+              v_owner
+            );
+            INSERT INTO public.note_topic_remedial_versions(
+              owner_id, note_id, topic_id, source_content_version, version, content
+            ) VALUES (
+              v_owner, v_note, v_topic, 1, 1,
+              '{"title":"Review","sections":[],"check_questions":[{"stem":"Remedial question","options":[{"text":"A","misunderstanding":"Wrong A"},{"text":"B","misunderstanding":null},{"text":"C","misunderstanding":"Wrong C"},{"text":"D","misunderstanding":"Wrong D"}],"correct_index":1,"explanation":"B is correct.","difficulty":"easy"}]}'::jsonb
+            );
+          END
+          $$;
+          SQL
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/009_private_note_quiz_answer_keys.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/010_note_practice_tests.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/011_note_remedial_quiz_attempts.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/012_force_private_note_rls.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/013_dost_mcp_edit_proposals.sql
+          # Additive migrations are intentionally safe to repeat.
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/004_note_history_and_constraints.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/005_note_generation_jobs.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/006_note_quiz_attempts.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/007_note_topic_performance_and_remedial.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/008_note_scoped_dost_chat.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/009_private_note_quiz_answer_keys.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/010_note_practice_tests.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/011_note_remedial_quiz_attempts.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/012_force_private_note_rls.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f migrations/013_dost_mcp_edit_proposals.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            missing_tables TEXT;
+          BEGIN
+            SELECT string_agg(format('%I.%I', n.nspname, c.relname), ', ')
+            INTO missing_tables
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname IN ('public', 'private')
+              AND c.relkind = 'r'
+              AND c.relname = ANY(ARRAY[
+                'user_notes', 'note_syllabus_versions', 'note_units', 'note_topics',
+                'note_topic_placements', 'note_topic_content_versions',
+                'note_reading_progress', 'note_reading_events',
+                'note_generation_jobs', 'note_generation_events', 'note_quiz_attempts',
+                'note_topic_performance', 'note_topic_remedial_versions',
+                'note_chat_messages', 'note_practice_tests',
+                'note_remedial_quiz_attempts', 'note_dost_edit_proposals', 'note_topic_quiz_answer_keys'
+              ])
+              AND NOT c.relforcerowsecurity;
+            IF missing_tables IS NOT NULL THEN
+              RAISE EXCEPTION 'RLS is not forced on: %', missing_tables;
+            END IF;
+          END
+          $$;
+          BEGIN;
+          SET LOCAL ROLE authenticated;
+          SELECT set_config('request.jwt.claim.sub', '22222222-2222-4222-8222-222222222222', true);
+          DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM public.user_notes) THEN
+              RAISE EXCEPTION 'RLS exposed another user note in transaction one';
+            END IF;
+          END $$;
+          COMMIT;
+          BEGIN;
+          SET LOCAL ROLE authenticated;
+          SELECT set_config('request.jwt.claim.sub', '11111111-1111-4111-8111-111111111111', true);
+          DO $$ BEGIN
+            IF (SELECT count(*) FROM public.user_notes) <> 1 THEN
+              RAISE EXCEPTION 'RLS did not restore owner visibility in transaction two';
+            END IF;
+          END $$;
+          COMMIT;
+          DO $$
+          DECLARE
+            v_topic BIGINT;
+          BEGIN
+            SELECT id INTO v_topic FROM public.note_topics WHERE stable_key = 'example-topic';
+            IF (SELECT (content#>'{questions,questions,0}') ? 'correct_index'
+                FROM public.note_topic_content_versions WHERE topic_id = v_topic AND version = 1) THEN
+              RAISE EXCEPTION 'Topic answer key remained in public note JSON';
+            END IF;
+            IF (SELECT jsonb_typeof(content#>'{questions,questions,0,options,0}')
+                FROM public.note_topic_content_versions WHERE topic_id = v_topic AND version = 1) <> 'string' THEN
+              RAISE EXCEPTION 'Public topic option text was not preserved as a string';
+            END IF;
+            IF (SELECT answer_key#>>'{questions,0,correct_index}'
+                FROM private.note_topic_quiz_answer_keys
+                WHERE topic_id = v_topic AND quiz_type = 'topic') <> '1' THEN
+              RAISE EXCEPTION 'Topic answer key was not moved to the private schema';
+            END IF;
+            IF (SELECT (content->'check_questions'->0) ? 'correct_index'
+                FROM public.note_topic_remedial_versions WHERE topic_id = v_topic AND version = 1) THEN
+              RAISE EXCEPTION 'Remedial answer key remained in public note JSON';
+            END IF;
+            IF (SELECT answer_key#>>'{questions,0,correct_index}'
+                FROM private.note_topic_quiz_answer_keys
+                WHERE topic_id = v_topic AND quiz_type = 'remedial') <> '1' THEN
+              RAISE EXCEPTION 'Remedial answer key was not moved to the private schema';
+            END IF;
+          END
+          $$;
+          SQL
+      - name: Verify application RLS context after commits
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres?sslmode=disable
+        run: |
+          python - <<'PY'
+          from sqlalchemy import func, select, text
+          import app.models
+          import app.note_models
+          from app.db import get_user_db
+          from app.models import UserNote
+          from app.services.note_generation_jobs import owner_session
+
+          owners = (
+              "11111111-1111-4111-8111-111111111111",
+              "22222222-2222-4222-8222-222222222222",
+          )
+          for owner in owners:
+              dependency = get_user_db({"id": owner})
+              db = next(dependency)
+              try:
+                  for transaction_number in range(2):
+                      role, subject = db.execute(
+                          text("SELECT current_user, auth.uid()")
+                      ).one()
+                      assert role == "authenticated", role
+                      assert str(subject) == owner, (subject, owner)
+                      visible = db.scalar(
+                          select(func.count(UserNote.id)).where(UserNote.owner_id == owner)
+                      )
+                      assert visible == (1 if owner == owners[0] else 0), visible
+                      db.commit()
+              finally:
+                  dependency.close()
+
+              with owner_session(owner) as worker_db:
+                  for transaction_number in range(2):
+                      role, subject = worker_db.execute(
+                          text("SELECT current_user, auth.uid()")
+                      ).one()
+                      assert role == "authenticated", role
+                      assert str(subject) == owner, (subject, owner)
+                      visible = worker_db.scalar(
+                          select(func.count(UserNote.id)).where(UserNote.owner_id == owner)
+                      )
+                      assert visible == (1 if owner == owners[0] else 0), visible
+                      worker_db.commit()
+          PY

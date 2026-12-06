@@ -80,3 +80,41 @@ def test_supabase_postgres_url_preserves_existing_query_parameters() -> None:
     url = _normalize_database_url("postgresql://postgres:password@pooler.example:5432/postgres?application_name=notes")
     assert "postgresql+psycopg://" in url
     assert "application_name=notes&sslmode=require" in url
+
+
+
+def test_rls_context_is_applied_each_time_a_postgres_transaction_begins() -> None:
+    from types import SimpleNamespace
+
+    from app.db import _apply_user_rls_context
+
+    class FakeConnection:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def __init__(self) -> None:
+            self.statements: list[tuple[str, object]] = []
+
+        def exec_driver_sql(self, statement: str) -> None:
+            self.statements.append((statement, None))
+
+        def execute(self, statement: object, parameters: dict[str, object]) -> None:
+            self.statements.append((str(statement), parameters))
+
+    session = SimpleNamespace(info={"auth_user_id": "11111111-1111-4111-8111-111111111111"})
+    connection = FakeConnection()
+
+    # A commit ends the old transaction; SQLAlchemy fires after_begin again
+    # for the next one. The listener must restore all three settings each time.
+    _apply_user_rls_context(session, object(), connection)
+    _apply_user_rls_context(session, object(), connection)
+
+    assert len(connection.statements) == 6
+    assert [item[0] for item in connection.statements].count(
+        "SET LOCAL ROLE authenticated"
+    ) == 2
+    assert sum("request.jwt.claim.sub" in statement for statement, _ in connection.statements) == 2
+    assert sum("request.jwt.claims" in statement for statement, _ in connection.statements) == 2
+    assert connection.statements[1][1] == {"user_id": session.info["auth_user_id"]}
+    assert connection.statements[2][1] == {
+        "claims": '{"sub": "11111111-1111-4111-8111-111111111111", "role": "authenticated"}'
+    }

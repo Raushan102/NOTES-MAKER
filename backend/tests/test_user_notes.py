@@ -66,3 +66,41 @@ def test_user_cannot_delete_another_users_note(client):
     authenticate_as("11111111-1111-4111-8111-111111111111")
     assert client.delete(f"/api/notes/{note_id}").status_code == 204
     assert client.get(f"/api/notes/{note_id}").status_code == 404
+
+
+
+def test_note_json_and_instruction_payloads_have_size_limits():
+    from pydantic import ValidationError
+
+    from app.schemas.user_notes import UserNoteCreate, UserNoteUpdate
+
+    with pytest.raises(ValidationError):
+        UserNoteCreate(title="Large instructions", instructions={"text": "x" * 10_000})
+    with pytest.raises(ValidationError):
+        UserNoteCreate(title="Large metadata", note_data={"payload": "x" * 20_000})
+    with pytest.raises(ValidationError):
+        UserNoteUpdate(instructions={"text": "x" * 10_000})
+
+
+def test_note_metadata_patch_preserves_existing_instructions(client):
+    authenticate_as("11111111-1111-4111-8111-111111111111")
+    created = client.post("/api/notes", json={
+        "title": "Economics",
+        "subject": "Economics",
+        "instructions": {"language": "English", "learner_level": "beginner"},
+        "note_data": {"schema_version": 999},
+    })
+    assert created.status_code == 201, created.text
+    note_id = created.json()["id"]
+    assert created.json()["note_data"]["schema_version"] == 1
+
+    updated = client.patch(
+        f"/api/notes/{note_id}",
+        json={"description": "Semester notes"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["note_data"]["metadata"]["description"] == "Semester notes"
+    assert updated.json()["note_data"]["instructions"] == {
+        "language": "English",
+        "learner_level": "beginner",
+    }

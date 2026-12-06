@@ -9,7 +9,7 @@ from app.auth import get_current_user
 
 from app.db import get_user_db
 from app.models import UserNote
-from app.schemas.user_notes import UserNoteCreate, UserNoteOut
+from app.schemas.user_notes import UserNoteCreate, UserNoteOut, UserNoteUpdate
 
 router = APIRouter(prefix="/notes", tags=["user notes"])
 
@@ -20,7 +20,27 @@ def create_note(
     user: dict = Depends(get_current_user),
     db: Session = Depends(get_user_db),
 ) -> UserNoteOut:
-    row = UserNote(owner_id=user["id"], title=payload.title, note_data=payload.note_data)
+    note_data = dict(payload.note_data or {})
+    metadata_value = note_data.get("metadata")
+    metadata = dict(metadata_value) if isinstance(metadata_value, dict) else {}
+    if payload.subject is not None:
+        metadata["subject"] = payload.subject
+    if payload.description is not None:
+        metadata["description"] = payload.description
+    if payload.language is not None:
+        metadata["language"] = payload.language
+    else:
+        metadata.setdefault("language", "en")
+    note_data["metadata"] = metadata
+    stored_instructions = note_data.get("instructions")
+    if payload.instructions is not None:
+        note_data["instructions"] = payload.instructions
+    else:
+        note_data["instructions"] = (
+            stored_instructions if isinstance(stored_instructions, dict) else {}
+        )
+    note_data["schema_version"] = 1
+    row = UserNote(owner_id=user["id"], title=payload.title, note_data=note_data)
     db.add(row)
     db.flush()
     result = UserNoteOut(
@@ -57,6 +77,46 @@ def get_note(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Note not found.")
+    return UserNoteOut.model_validate(row)
+
+
+@router.patch("/{note_id}", response_model=UserNoteOut)
+def update_note(
+    note_id: int,
+    payload: UserNoteUpdate,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_user_db),
+) -> UserNoteOut:
+    row = db.scalar(
+        select(UserNote)
+        .where(UserNote.id == note_id, UserNote.owner_id == user["id"])
+        .with_for_update()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Note not found.")
+
+    updates = payload.model_dump(exclude_unset=True)
+    if "title" in updates and updates["title"] is not None:
+        row.title = updates["title"]
+
+    note_data = dict(row.note_data or {})
+    metadata_value = note_data.get("metadata")
+    metadata = dict(metadata_value) if isinstance(metadata_value, dict) else {}
+    for field in ("subject", "description", "language"):
+        if field in updates:
+            if updates[field] is None:
+                metadata.pop(field, None)
+            else:
+                metadata[field] = updates[field]
+    note_data["metadata"] = metadata
+    if "instructions" in updates:
+        if updates["instructions"] is None:
+            note_data.pop("instructions", None)
+        else:
+            note_data["instructions"] = updates["instructions"]
+    row.note_data = note_data
+    db.commit()
+    db.refresh(row)
     return UserNoteOut.model_validate(row)
 
 
