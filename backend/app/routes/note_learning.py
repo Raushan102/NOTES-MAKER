@@ -27,7 +27,7 @@ from app.note_models import (
 from app.schemas.note_learning import NoteRemedialContent, NoteRemedialReview
 from app.schemas.quiz import AnswerCheckOutput
 from app.services.note_generation import ANSWER_CHECK_SYSTEM
-from app.services.agent_ecosystem_client import AgentEcosystemClient
+from app.services.agent_ecosystem_client import AgentEcosystemClient, AgentEcosystemError
 from app.services.note_quiz_keys import split_quiz_content
 
 router = APIRouter(prefix="/notes", tags=["private note learning"])
@@ -264,14 +264,15 @@ async def generate_note_topic_remedial(
             service_token=settings.agent_ecosystem_service_token.get_secret_value(),
             timeout_seconds=settings.agent_ecosystem_timeout_seconds,
         )
-        result = await client.run_task(
-            goal=(
+        try:
+            result = await client.run_task(
+                goal=(
                 "Create the remedial material described by the system instructions. Then independently "
                 "answer each check question without seeing its answer key, and separately review the "
                 "material. Return a JSON object with remedial, answer_check, and review fields. "
                 + REMEDIAL_SYSTEM + "\n\n" + ANSWER_CHECK_SYSTEM + "\n\n" + REMEDIAL_REVIEW_SYSTEM
             ),
-            input={
+                input={
                 "context": context,
                 "output_contract": {
                     "type": "object",
@@ -289,7 +290,7 @@ async def generate_note_topic_remedial(
                     "Do not approve inaccurate, ambiguous or unsupported material.",
                 ],
             },
-            access_token=access_token.strip(),
+                access_token=access_token.strip(),
         )
         agent_content = result["content"]
         if not {"remedial", "answer_check", "review"}.issubset(agent_content):
