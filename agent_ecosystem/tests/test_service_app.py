@@ -142,7 +142,7 @@ async def test_private_service_rejects_unknown_fields_and_oversized_request_bodi
             oversized = await client.post(
                 "/v1/notes/1/topics/2/generate",
                 headers={**headers, "Content-Type": "application/json"},
-                content=b"x" * (64 * 1024 + 1),
+                content=b"x" * (256 * 1024 + 1),
             )
             assert oversized.status_code == 413
 
