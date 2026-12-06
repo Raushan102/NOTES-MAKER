@@ -382,6 +382,7 @@ def create_app(
         openapi_url=None,
     )
 
+    # Private note context can include a bounded 100 KB topic revision plus task metadata.
     app.add_middleware(RequestBodyLimitMiddleware, max_bytes=256 * 1024)
 
     @app.get("/health")
