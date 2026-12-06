@@ -13,6 +13,7 @@ from typing import Any
 from ..recovery import FailureReport
 from ..tasks import Task
 from .notes_maker_api import NotesMakerAPIClient
+from .content_contract import validate_generated_content
 
 
 TaskRunner = Callable[[Task], Awaitable[Any]]
@@ -117,12 +118,43 @@ class NotesMakerGenerationBridge:
                 "additional_instructions": additional_instructions[:8000],
                 "output_contract": {
                     "content": "JSON object matching the NOTES-MAKER topic content schema",
+                    "visual_schema": {
+                        "section_visuals": [
+                            {
+                                "type": "reference_image",
+                                "citation_id": "16-character citation_id from the research.search result",
+                                "url": "direct HTTPS image URL",
+                                "source_url": "HTTPS page where the image was found",
+                                "source_title": "source page or image title",
+                                "alt_text": "accessible description",
+                                "license": "documented license or usage terms",
+                                "creator": "creator when known",
+                                "license_url": "HTTPS license details when available",
+                            },
+                            {
+                                "type": "static_svg",
+                                "svg_source": "sanitized SVG XML with xmlns='http://www.w3.org/2000/svg' and a four-number viewBox",
+                                "alt_text": "accessible description",
+                                "description": "what the diagram explains",
+                            },
+                            {
+                                "type": "animated_svg",
+                                "svg_source": "sanitized SVG XML with xmlns='http://www.w3.org/2000/svg', a four-number viewBox, and SMIL animation",
+                                "reduced_motion_svg_source": "sanitized static SVG fallback with the SVG namespace and viewBox",
+                                "alt_text": "accessible description",
+                                "description": "what the animation explains",
+                            },
+                        ],
+                        "maximum_visuals_per_section": 2,
+                        "never_embed_scripts_or_external_references_in_svg": True,
+                    },
                     "must_not_include": [
                         "answer keys in public lesson content",
                         "invented syllabus sections",
                         "unverified factual claims",
                     ],
                     "visual_content_policy": [
+                        "When a visual reference is useful, search Wikimedia Commons with research.search and providers=[commons_images] before considering any diagram; copy citation_id and all attribution fields from the same returned result, and use only results with a direct HTTPS image URL and identified license metadata.",
                         "Prefer a suitable existing reference image from the internet when it accurately matches the required subject; preserve its source and attribution metadata where the content schema supports them.",
                         "Do not replace a matching reference image with an invented custom illustration or diagram.",
                         "If no suitable reference image is available, omit the image or clearly flag the missing visual; do not invent a replacement image without explicit user approval.",
@@ -158,8 +190,14 @@ class NotesMakerGenerationBridge:
         content = generated.get("content")
         if not isinstance(content, dict):
             raise NotesMakerGenerationError("Agent ecosystem result must contain a content object")
+        try:
+            content = validate_generated_content(content)
+        except ValueError as exc:
+            raise NotesMakerGenerationError(
+                f"Generated content failed NOTES-MAKER validation: {exc}"
+            ) from exc
 
-        # The API performs Pydantic/domain validation, ownership checks and an
+        # The API performs ownership checks and an
         # optimistic version compare-and-swap. A 409 is surfaced, never retried
         # with a refreshed version because that could overwrite a user's edits.
         await report("Saving the verified topic revision", 97)

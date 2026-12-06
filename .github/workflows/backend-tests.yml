@@ -11,6 +11,8 @@ on:
       - main
       - feature/structured-user-notes
       - fix/structured-notes-hardening
+      - feat/general-agent-ecosystem-foundation
+      - fix/backend-readiness
 
 permissions:
   contents: read

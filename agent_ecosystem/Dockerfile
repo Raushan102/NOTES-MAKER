@@ -12,7 +12,7 @@ COPY agent_ecosystem/pyproject.toml ./pyproject.toml
 COPY agent_ecosystem/agent_ecosystem ./agent_ecosystem
 
 RUN python -m pip install --upgrade pip \
-    && python -m pip install -e ".[service,notes-api,langchain,langgraph,research-http]" \
+    && python -m pip install -e ".[service,notes-api,langchain,google,langgraph,research-http]" \
     && useradd --create-home --uid 10001 appuser \
     && mkdir -p /var/lib/agent-ecosystem /app/config \
     && chown -R appuser:appuser /app /var/lib/agent-ecosystem

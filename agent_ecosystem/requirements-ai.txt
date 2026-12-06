@@ -1,2 +1,2 @@
 # Base project + AI orchestration frameworks
--e .[langchain,langgraph]
+-e .[langchain,google,langgraph]

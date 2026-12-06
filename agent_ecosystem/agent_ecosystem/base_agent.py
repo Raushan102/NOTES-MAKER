@@ -25,6 +25,7 @@ class BaseAgent:
     max_tool_calls: int = 6
     max_tool_result_chars: int = 24_000
     output_schema: dict[str, Any] | None = None
+    dispatchable: bool = True
 
     def __post_init__(self) -> None:
         if self.max_tool_calls < 0 or self.max_tool_result_chars < 1:
@@ -68,6 +69,45 @@ class BaseAgent:
                 + json.dumps({"available_tools": tool_catalog}, ensure_ascii=False)
             )
 
+        async def finish_tool_mode(raw: str, draft: Any) -> dict[str, object]:
+            if self.output_schema is None:
+                return {
+                    "content": draft if draft is not None else raw,
+                    "provider": response.provider,
+                    "model_id": response.model_id,
+                    "model_key": response.metadata.get("model_key", ""),
+                    "tool_calls": tool_calls,
+                }
+
+            # Tool-call messages and final structured content have different
+            # contracts. Once tools are finished, make a final schema-constrained
+            # model call instead of asking the provider to mix both formats.
+            final_messages = list(messages)
+            final_messages.extend([
+                {"role": "assistant", "content": raw},
+                {"role": "user", "content": json.dumps({
+                    "instruction": (
+                        "Tool execution is complete. Produce the final answer now. "
+                        "Return only the final JSON object matching the required output schema. "
+                        "Do not call tools or return a tool-call envelope."
+                    ),
+                    "draft_final_answer": draft,
+                }, ensure_ascii=False, default=str)},
+            ])
+            final_response = await self.model_router.generate(ModelRequest(
+                role=self.model_role,
+                messages=final_messages,
+                required_capabilities=self.model_capabilities,
+                output_schema=self.output_schema,
+            ))
+            return {
+                "content": final_response.content,
+                "provider": final_response.provider,
+                "model_id": final_response.model_id,
+                "model_key": final_response.metadata.get("model_key", ""),
+                "tool_calls": tool_calls,
+            }
+
         tool_calls = 0
         while True:
             response = await self.model_router.generate(ModelRequest(
@@ -88,23 +128,16 @@ class BaseAgent:
             try:
                 action = json.loads(raw)
             except json.JSONDecodeError:
-                # A plain-text response is accepted as a final answer for provider compatibility.
-                return {
-                    "content": raw,
-                    "provider": response.provider,
-                    "model_id": response.model_id,
-                    "model_key": response.metadata.get("model_key", ""),
-                    "tool_calls": tool_calls,
-                }
+                # Plain text is a draft final answer. If this role has a schema,
+                # normalize it with a separate structured-output call.
+                return await finish_tool_mode(raw, raw)
             if not isinstance(action, dict) or action.get("type") != "tool_call":
-                final_content = action.get("content") if isinstance(action, dict) and action.get("type") == "final" else raw
-                return {
-                    "content": final_content,
-                    "provider": response.provider,
-                    "model_id": response.model_id,
-                    "model_key": response.metadata.get("model_key", ""),
-                    "tool_calls": tool_calls,
-                }
+                final_content = (
+                    action.get("content")
+                    if isinstance(action, dict) and action.get("type") == "final"
+                    else raw
+                )
+                return await finish_tool_mode(raw, final_content)
             if tool_calls >= self.max_tool_calls:
                 raise RuntimeError("Agent exceeded its configured tool-call limit")
             name = action.get("tool")
@@ -142,4 +175,5 @@ class BaseAgent:
             capabilities=self.capabilities,
             allowed_tools=self.allowed_tools,
             handler=self.run,
+            dispatchable=self.dispatchable,
         )

@@ -5,7 +5,12 @@ from datetime import datetime
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, TypeAdapter, field_validator, model_validator
+
+from app.schemas.notes import NoteVisual
+
+
+_NOTE_VISUAL_ADAPTER = TypeAdapter(NoteVisual)
 
 
 class NoteTopicPlan(BaseModel):
@@ -98,6 +103,20 @@ class NoteContentUpdate(BaseModel):
             raise ValueError("A topic content revision cannot exceed 100,000 characters.")
         if self.change_source == "dost" and not (self.change_summary or "").strip():
             raise ValueError("Dost topic edits must include an audit summary.")
+
+        # Validate visual payloads for every writer, not only agent-generated
+        # revisions. The frontend must never receive untrusted active SVG.
+        notes = self.content.get("notes")
+        sections = notes.get("sections") if isinstance(notes, dict) else None
+        if isinstance(sections, list):
+            for section in sections:
+                if not isinstance(section, dict) or "visuals" not in section:
+                    continue
+                visuals = section["visuals"]
+                if not isinstance(visuals, list) or len(visuals) > 2:
+                    raise ValueError("A note section may contain at most two valid visuals.")
+                for visual in visuals:
+                    _NOTE_VISUAL_ADAPTER.validate_python(visual)
         return self
 
 

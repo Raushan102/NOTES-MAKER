@@ -2,14 +2,13 @@
 
 This runbook is the hand-off point between implementation and controlled testing. It separates offline automated checks from tests that contact external providers or write real NOTES-MAKER content.
 
-## 1. What is already validated
+## 1. What CI does and does not validate
 
-The latest PR head has two green GitHub Actions workflows:
+The repository has separate GitHub Actions workflows for backend and Agent Ecosystem changes. Check the current pull-request Checks tab for the status of the exact head commit; do not infer that a newer commit is green from an earlier run.
 
-- Agent Ecosystem Tests: complete test suite passed; the private service, Chromium worker, and research gateway container builds all passed.
-- Backend tests: passed.
+The backend workflow runs the backend suite, compiles the application, exercises PostgreSQL migrations and quiz-key backfill, and verifies that the authenticated RLS context is restored after commits. The Agent Ecosystem workflow runs deterministic ecosystem tests and builds the private service, isolated Chromium worker, and research gateway containers.
 
-These checks validate deterministic behavior and container builds. They do **not** prove that live provider credentials, deployment networking, browser egress isolation, or a real authenticated NOTES-MAKER generation request are configured correctly.
+These checks validate deterministic behavior and container builds. They do **not** prove that live provider credentials, deployment networking, browser egress isolation, Supabase project configuration, or a real authenticated NOTES-MAKER generation request are configured correctly.
 
 ## 2. Offline test suite
 
@@ -20,7 +19,7 @@ cd agent_ecosystem
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -e ".[dev,langgraph,research-http,research-browser,notes-api,service]"
+python -m pip install -e ".[dev,langchain,google,langgraph,research-http,research-browser,notes-api,service]"
 python -m pytest -q
 ```
 

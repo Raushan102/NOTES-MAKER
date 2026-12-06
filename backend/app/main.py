@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -30,6 +31,21 @@ logger = logging.getLogger("app")
 MAX_BODY_BYTES = 256 * 1024
 
 
+async def _recover_stale_generation_jobs_loop() -> None:
+    """Reconcile crashed jobs throughout the process lifetime, not only at startup."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            recovered = await asyncio.to_thread(recover_interrupted_note_generation_jobs)
+            if recovered:
+                logger.warning(
+                    "marked %s stale private note generation jobs as failed",
+                    recovered,
+                )
+        except Exception:
+            logger.exception("periodic private note generation recovery failed")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     init_db()
@@ -40,7 +56,15 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if resumed:
         logger.info("resumed %s queued private note generation jobs", resumed)
     _load_seed_if_empty()
-    yield
+    recovery_task = asyncio.create_task(_recover_stale_generation_jobs_loop())
+    try:
+        yield
+    finally:
+        recovery_task.cancel()
+        try:
+            await recovery_task
+        except asyncio.CancelledError:
+            pass
 
 
 def _load_seed_if_empty() -> None:

@@ -29,4 +29,7 @@ def test_default_runtime_bootstrap_uses_logical_roles_and_trusted_extensions():
     assert runtime.agents.get("worker").handler.__self__.model_role == "general_worker"
     assert runtime.agents.get("master").handler.__self__.model_role == "synthesis"
     assert runtime.agents.get("verifier").handler.__self__.model_role == "verifier"
+    assert runtime.agents.get("master").dispatchable is False
+    assert runtime.agents.get("verifier").dispatchable is False
+    assert runtime.agents.get("worker").dispatchable is True
     assert runtime.agents.get("research_specialist") is extra

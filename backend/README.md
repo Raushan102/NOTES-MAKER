@@ -13,7 +13,7 @@ flow can still use seed fallback when explicitly enabled.
 ## Database migrations
 
 For Supabase PostgreSQL, apply `migrations/001_user_notes_rls.sql` through
-`migrations/012_force_private_note_rls.sql` in numerical order before starting
+`migrations/013_dost_mcp_edit_proposals.sql` in numerical order before starting
 this backend. Migration 012 forces row-level security on every private-note
 table; the API reapplies the authenticated database role and JWT claims at the
 start of each transaction, including transactions opened after a commit. The
@@ -74,6 +74,41 @@ MODEL_CHAT=model-name-from-the-provider-docs
 Restart the server. `GET /api/health` shows the provider and model names in use.
 Keys are read from the environment only; they are never logged and never
 returned by the API.
+
+### Optional Agent Ecosystem service
+
+All private structured-notes AI operations can be delegated to the separate Agent Ecosystem service.
+Keep `AGENT_ECOSYSTEM_ENABLED=false` until both services have been configured.
+For local development, set these values in `.env`:
+
+```env
+AGENT_ECOSYSTEM_ENABLED=true
+AGENT_ECOSYSTEM_URL=http://127.0.0.1:8010
+AGENT_ECOSYSTEM_SERVICE_TOKEN=<a distinct random secret of at least 32 characters>
+AGENT_ECOSYSTEM_TIMEOUT_SECONDS=300
+```
+
+Start the Agent Ecosystem service separately and configure its private environment
+with `NOTES_MAKER_API_BASE_URL=http://127.0.0.1:8000`, the same service token,
+its model registry path, checkpoint database path, and provider credentials.
+Do not reuse the Supabase key or a user access token as the service token.
+
+When enabled, the private structured-notes flow delegates all four AI
+operations to Agent Ecosystem: syllabus parsing, topic-note and quiz generation,
+remedial-content generation, and private Dost chat. The backend still owns
+authentication, note/topic ownership, domain validation, quiz answer-key
+separation, version checks, chat history, and every database write. Agent
+Ecosystem receives only the authenticated request context needed for the task;
+it never connects to the application database.
+
+When the feature flag is disabled, these private AI operations use the backend's
+configured provider as the compatibility path. The opt-in legacy demo APIs also
+continue to use the backend provider. Keep backend provider credentials
+configured for those cases; Agent Ecosystem provider credentials belong only
+in its own private service environment. A configured-but-unavailable ecosystem
+service fails the request safely; it does not silently switch providers or
+bypass the ecosystem.
+
 
 ## Seed and generate scripts
 
@@ -613,13 +648,14 @@ migration files in order in **Supabase Dashboard → SQL Editor**:
 9. `backend/migrations/009_private_note_quiz_answer_keys.sql`
 10. `backend/migrations/010_note_practice_tests.sql`
 11. `backend/migrations/011_note_remedial_quiz_attempts.sql`
-12. `backend/migrations/012_force_private_note_rls.sql`\n13. `backend/migrations/013_dost_mcp_edit_proposals.sql`
+12. `backend/migrations/012_force_private_note_rls.sql`
+13. `backend/migrations/013_dost_mcp_edit_proposals.sql`
 
 These migrations create and secure the private-note tables, associate each
 content revision with the syllabus version under which it was created, harden
 hierarchy constraints, owner-scoped generation jobs and progress events, server-graded quiz attempts, revision-specific performance, remedial content, private note chat, multi-topic practice tests and private answer-key storage.
 PostgreSQL startup does not create those tables automatically; it checks that
-migration level 12 has been recorded and fails closed if the required schema is missing. For
+migration level 13 has been recorded and fails closed if the required schema is missing. For
 PostgreSQL requests, the backend switches to the `authenticated` role and sets
 the verified user's JWT subject for the transaction so `auth.uid()` works in RLS.
 
@@ -637,10 +673,9 @@ Create note, List my notes, Get note by ID and Delete note. The collection
 stores the access and refresh tokens from successful authentication responses.
 
 
-## Windows PowerShell setup (Supabase branch)
+## Windows PowerShell setup
 
-Run these commands from the repository root after checking out
-`feature/supabase-auth`:
+Run these commands from the repository root on the branch you are developing:
 
 ```powershell
 cd backend
@@ -659,7 +694,7 @@ Start the API:
 uvicorn app.main:app --reload
 ```
 
-For Supabase PostgreSQL, run migrations 001 through 012 in order in the SQL
+For Supabase PostgreSQL, run migrations 001 through 013 in order in the SQL
 Editor before starting this backend version. PostgreSQL startup creates only
 legacy demo tables; private-note tables are migration-managed and startup
 refuses to run if the migration marker is missing. Keep the API running while
@@ -839,7 +874,7 @@ Remedial notes are stored separately from the approved topic notes and quiz. Reg
 - Conversations are isolated by owner, note and selected topic. Topic conversations do not leak into another topic's history. A note chat cannot read another user's note.
 - Dost is read-only. It can explain and clarify material but cannot modify notes, change syllabi, update reading progress or submit quizzes. Those actions remain explicit API operations.
 
-Migration 008 creates the private chat-message table with same-note foreign keys and owner-only RLS policies. Migration 009 moves topic and remedial quiz answer keys into the non-exposed PostgreSQL `private` schema and removes them from public note JSON. Migration 010 adds owner-scoped multi-topic practice-test sessions. Migration 011 adds owner-scoped, revision-specific remedial quiz attempts. Migration 012 forces RLS on every private-note table, including chat, practice-test and remedial-attempt tables.
+Migration 008 creates the private chat-message table with same-note foreign keys and owner-only RLS policies. Migration 009 moves topic and remedial quiz answer keys into the non-exposed PostgreSQL `private` schema and removes them from public note JSON. Migration 010 adds owner-scoped multi-topic practice-test sessions. Migration 011 adds owner-scoped, revision-specific remedial quiz attempts. Migration 012 forces RLS on every private-note table, including chat, practice-test and remedial-attempt tables. Migration 013 adds durable, owner-scoped DOST edit proposals with a ten-minute expiry and forced RLS.
 
 
 ### DOST MCP server
@@ -901,7 +936,7 @@ Reading progress and reading events are stored separately from generated topic c
 
 ### Database migration
 
-For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001 through 012 in order in the
+For local SQLite development, startup creates the new hierarchy tables automatically and adds the syllabus-history column to existing local databases. For Supabase PostgreSQL, run migrations 001 through 013 in order in the
 Supabase SQL Editor. Migration 003 adds composite foreign keys that ensure
 units, topic placements, content revisions and reading progress cannot connect
 records belonging to different notes or syllabus versions. Migration 004 links

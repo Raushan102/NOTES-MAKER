@@ -6,6 +6,7 @@ request. It is never persisted in a job row, checkpoint, or log.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -113,4 +114,62 @@ class AgentEcosystemClient:
             or saved["version"] < 1
         ):
             raise AgentEcosystemError("The private agent ecosystem service returned an incomplete save receipt")
+        return result
+
+
+    async def run_task(
+        self, *, goal: str, input: dict[str, Any], access_token: str
+    ) -> dict[str, Any]:
+        """Run a bounded ecosystem task without granting tools or persisting user credentials."""
+        if not isinstance(goal, str) or not goal.strip() or len(goal) > 12_000:
+            raise ValueError("goal must contain 1 to 12000 characters")
+        if not isinstance(input, dict):
+            raise TypeError("input must be a JSON object")
+        if not isinstance(access_token, str) or not access_token.strip():
+            raise ValueError("A current user access token is required")
+        try:
+            encoded = json.dumps(input, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Task input must contain valid JSON values") from exc
+        if len(encoded.encode("utf-8")) > 200_000:
+            raise ValueError("Agent task input exceeds the configured 200 KB request limit")
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "X-Agent-Service-Token": self.service_token,
+            "Accept": "application/json",
+        }
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(self.timeout_seconds),
+                follow_redirects=False,
+                trust_env=False,
+                transport=self.transport,
+            ) as client:
+                response = await client.post(
+                    f"{self.base_url.rstrip('/')}/v1/tasks/run",
+                    headers=headers,
+                    json={"goal": goal, "input": input},
+                )
+        except httpx.HTTPError as exc:
+            raise AgentEcosystemError("The private agent ecosystem service could not be reached") from exc
+
+        if response.is_redirect:
+            raise AgentEcosystemError("The private agent ecosystem service returned a redirect")
+        if response.status_code < 200 or response.status_code >= 300:
+            raise AgentEcosystemError(
+                f"The private agent ecosystem service returned HTTP {response.status_code}"
+            )
+        if len(response.content) > 2_000_000:
+            raise AgentEcosystemError("The private agent ecosystem service response exceeded its size limit")
+        try:
+            result = response.json()
+        except ValueError as exc:
+            raise AgentEcosystemError("The private agent ecosystem service returned invalid JSON") from exc
+        if (
+            not isinstance(result, dict)
+            or not isinstance(result.get("content"), dict)
+            or not isinstance(result.get("synthesis_metadata", {}), dict)
+        ):
+            raise AgentEcosystemError("The private agent ecosystem service returned an incomplete task result")
         return result

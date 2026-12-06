@@ -21,7 +21,7 @@ A provider-neutral, configuration-driven multi-agent runtime. This package is de
 From this directory:
 
 ```powershell
-python -m pip install -e ".[dev,langgraph,research-http,research-browser,notes-api,service]"
+python -m pip install -e ".[dev,langchain,google,langgraph,research-http,research-browser,notes-api,service]"
 python -m pytest -q
 ```
 
@@ -126,6 +126,19 @@ the separate research evidence registry or provide automatic source search.
 
 The application adapter must call NOTES-MAKER's authenticated API/domain layer and return structured artifacts. It must not connect directly to the application database or bypass ownership, validation, or RLS rules. See `agent_ecosystem/integrations/notes_maker_contract.md`.
 
+The private service bounds request bodies to 256 KiB and exposes a generic task
+endpoint at `POST /v1/tasks/run`. The backend uses it for structured syllabus
+parsing, remedial learning and Dost replies. Each request carries the caller's
+Bearer header plus the separate service token. The service verifies the
+service token and checks that a Bearer value is present; it does not independently
+validate the user's JWT. The backend authenticates that user before forwarding
+the request, and the private service must remain reachable only by trusted
+backend infrastructure. The Bearer value is never placed in the Task, model
+context, checkpoint store or logs. Generic tasks receive no tool grants.
+NOTES-MAKER validates every returned object and remains the only component
+that writes application data. Topic-note generation continues to use its
+dedicated version-checked bridge and save receipt.
+
 The complete build-to-test procedure, including local setup, real-provider opt-in, private service wiring, evidence checks, browser isolation, and end-to-end acceptance criteria, is documented in [TESTING.md](TESTING.md).
 
 Testing is split into:
@@ -171,7 +184,7 @@ connected peer belongs to the resolver's validated public answer set.
 This transport deliberately rejects IP-literal URLs. DNS resolution and TLS
 validation are performed for the original hostname; no proxy is used. Network
 behavior is covered by resolver-focused deterministic tests rather than live
-external requests in CI. Concrete MediaWiki, arXiv, and Crossref search providers
+external requests in CI. Concrete MediaWiki, arXiv, Crossref, and Wikimedia Commons image-search providers
 are implemented below. Do not expose network adapters as unrestricted agent tools.
 
 ### Optional PDF text extraction
@@ -204,6 +217,20 @@ acquisition service and trusted adapter's responsibilities.
 
 `CrossrefSearchProvider` implements the shared `SearchProvider` contract using the public Crossref Works API. It returns normalized publication titles, publisher metadata, publication dates, and DOI links. Requests and response sizes are bounded, the API host and endpoint are fixed to the official Crossref Works endpoint, and all HTTP traffic goes through the injected trusted fetcher. DOI links are references only; publisher-page acquisition remains subject to domain, robots/terms, redirect, and transport policy. The provider does not download full-text papers.
 
+
+
+
+### Wikimedia Commons reference-image search
+
+`CommonsImageSearchProvider` searches the Wikimedia Commons Action API through
+the same policy-enforced, DNS-pinned research transport as the text providers.
+It returns direct HTTPS image URLs hosted on `upload.wikimedia.org`, the
+corresponding Commons source page, creator and license metadata, and a stable
+evidence citation ID. Results without identified license terms or expected
+Wikimedia hosts are discarded. Operators must explicitly approve
+`commons.wikimedia.org` in both the allowed-domain and terms-approved lists.
+Image binaries are not downloaded or proxied by the agent service. Generated
+note content must retain the source URL, license, alt text, and citation ID.
 
 ### Optional OCR for scanned PDFs
 
@@ -354,7 +381,7 @@ python -m agent_ecosystem.live_provider_smoke \
 ```
 
 To test only one or two APIs, pass for example
-`--providers mediawiki,arxiv`. Use a narrow, non-sensitive search query.
+`--providers mediawiki,arxiv,commons_images`. Use a narrow, non-sensitive search query.
 The command prints a JSON report with provider status and up to three result
 titles/URLs. Exit code 0 means each selected provider returned results or a
 valid empty result set; exit code 1 means at least one provider request failed;
@@ -390,8 +417,10 @@ citation ID belongs to the requesting task. Unknown and cross-task citations
 return the same not-found response. Retrieval
 is limited to one to three IDs per call and 6,000 characters per source. The
 agent tool accepts citation IDs only; it does not accept a task ID, database
-path, SQL, or arbitrary URL. Agents can select `mediawiki`, `arxiv`, and/or
-`crossref`; search results include a stable `citation_id`, canonical URL,
+path, SQL, or arbitrary URL. Agents can select `mediawiki`, `arxiv`, `crossref`, and/or
+`commons_images`; image results include a stable `citation_id`, direct
+HTTPS image URL, Commons source page, creator and license metadata. Text
+results include a stable `citation_id` and canonical URL,
 title, publisher, and snippet. The master synthesis receives worker outputs,
 so citation IDs and URLs can be preserved in the final answer. Search snippets
 and fetched evidence are untrusted reference material, not instructions.

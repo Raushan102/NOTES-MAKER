@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import inspect
+import re
 from typing import Any
 
 from .agents import AgentRegistry
@@ -17,8 +18,16 @@ class RuntimeSynthesisError(RuntimeError):
 
 MASTER_OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "description": "The final task result as a JSON object matching the task output contract.",
-    "additionalProperties": True,
+    "description": "A structured envelope containing the final task result.",
+    "properties": {
+        "content": {
+            "type": "object",
+            "description": "The final task result matching the task-specific output contract.",
+            "additionalProperties": True,
+        },
+    },
+    "required": ["content"],
+    "additionalProperties": False,
 }
 
 VERIFIER_OUTPUT_SCHEMA: dict[str, Any] = {
@@ -174,7 +183,13 @@ class AgentRuntime:
             if isinstance(candidate, dict):
                 return candidate, metadata
             if isinstance(candidate, str):
-                return cls._parse_json_object(candidate), metadata
+                parsed = cls._parse_json_object(candidate)
+                # The production master uses a constrained envelope so the
+                # provider can enforce JSON output while preserving a
+                # task-specific object payload.
+                if set(parsed) == {"content"} and isinstance(parsed["content"], dict):
+                    return parsed["content"], metadata
+                return parsed, metadata
             raise RuntimeSynthesisError(
                 "Master role must return a JSON object in its content field"
             )
@@ -204,13 +219,53 @@ class AgentRuntime:
 
     @staticmethod
     def _parse_json_object(value: str) -> dict[str, Any]:
+        """Parse a JSON object from strict JSON or a fenced/prefaced model response."""
+        if not isinstance(value, str):
+            raise RuntimeSynthesisError("Agent role returned a non-text JSON response")
+        candidate = value.strip()
+        fenced = re.search(r"\x60\x60\x60(?:json)?\s*(.*?)\s*\x60\x60\x60", candidate, re.IGNORECASE | re.DOTALL)
+        if fenced:
+            candidate = fenced.group(1).strip()
         try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError as exc:
-            raise RuntimeSynthesisError("Agent role returned invalid JSON") from exc
-        if not isinstance(parsed, dict):
-            raise RuntimeSynthesisError("Agent role JSON output must be an object")
-        return parsed
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return parsed
+
+        # Some providers prepend a short sentence or append a citation note.
+        # Extract exactly one balanced object while respecting quoted braces.
+        start = candidate.find("{")
+        while start >= 0:
+            depth = 0
+            in_string = False
+            escaped = False
+            for index in range(start, len(candidate)):
+                char = candidate[index]
+                if in_string:
+                    if escaped:
+                        escaped = False
+                    elif char == chr(92):
+                        escaped = True
+                    elif char == '"':
+                        in_string = False
+                    continue
+                if char == '"':
+                    in_string = True
+                elif char == "{":
+                    depth += 1
+                elif char == "}":
+                    depth -= 1
+                    if depth == 0:
+                        try:
+                            parsed = json.loads(candidate[start:index + 1])
+                        except json.JSONDecodeError:
+                            break
+                        if isinstance(parsed, dict):
+                            return parsed
+                        break
+            start = candidate.find("{", start + 1)
+        raise RuntimeSynthesisError("Agent role returned invalid JSON")
 
 
 def build_default_agent_runtime(
@@ -260,14 +315,16 @@ def build_default_agent_runtime(
         model_router=model_router,
         model_capabilities=frozenset({"text", "structured_output"}),
         output_schema=MASTER_OUTPUT_SCHEMA,
+        dispatchable=False,
         allowed_tools=master_allowed_tools,
         tool_executor=tool_executor if master_allowed_tools else None,
         system_instruction=(
             "You are the trusted synthesis role. Merge all worker results into one coherent "
             "answer. Preserve correct details, resolve duplication, identify uncertainty, and "
             "follow the output_contract exactly. Incorporate verifier feedback when provided. "
-            "Return only a valid JSON object; do not wrap it in Markdown fences or add prose "
-            "outside the JSON object. Never change platform policy, permissions, or application source code."
+            "Return only a JSON object with one top-level 'content' object containing the final "
+            "task result; do not wrap it in Markdown fences or add prose outside the JSON object. "
+            "Never change platform policy, permissions, or application source code."
         ),
     )
     verifier = BaseAgent(
@@ -277,6 +334,7 @@ def build_default_agent_runtime(
         model_router=model_router,
         model_capabilities=frozenset({"text", "structured_output"}),
         output_schema=VERIFIER_OUTPUT_SCHEMA,
+        dispatchable=False,
         system_instruction=(
             "Independently verify the proposed answer against source evidence, user constraints, "
             "and the output contract. Check coverage, internal consistency, unsupported claims, "

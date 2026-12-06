@@ -28,6 +28,7 @@ from .remote_browser_gateway import create_browser_gateway_app
 from .remote_research_search import create_research_search_router
 from .search_catalog import PolicyEnforcedSearchFetcher, SearchCatalog
 from .mediawiki_search import MediaWikiSearchProvider
+from .commons_image_search import CommonsImageSearchProvider
 from .arxiv_search import ArxivSearchProvider
 from .crossref_search import CrossrefSearchProvider
 from .sqlite_evidence import SQLiteResearchSourceRegistry
@@ -225,6 +226,11 @@ def create_browser_gateway_service(
     )
     providers = {
         "mediawiki": MediaWikiSearchProvider(
+            fetcher=search_fetcher,
+            timeout_seconds=chosen.search_timeout_seconds,
+            max_response_bytes=min(chosen.max_resource_bytes, 1_000_000),
+        ),
+        "commons_images": CommonsImageSearchProvider(
             fetcher=search_fetcher,
             timeout_seconds=chosen.search_timeout_seconds,
             max_response_bytes=min(chosen.max_resource_bytes, 1_000_000),

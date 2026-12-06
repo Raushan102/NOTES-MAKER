@@ -6,7 +6,7 @@ from agent_ecosystem.agents import AgentRegistry, AgentRole
 from agent_ecosystem.orchestrator import MasterOrchestrator
 from agent_ecosystem.planning import ExecutionPlan, PlannedSubtask
 from agent_ecosystem.recovery import FailureReport
-from agent_ecosystem.runtime import AgentRuntime
+from agent_ecosystem.runtime import AgentRuntime, MASTER_OUTPUT_SCHEMA
 from agent_ecosystem.tasks import Task, TaskStatus
 
 
@@ -104,3 +104,26 @@ async def test_runtime_fails_if_verifier_rejects_after_revision_budget():
 
     assert isinstance(result, FailureReport)
     assert task.status == TaskStatus.FAILED
+
+
+def test_runtime_parser_accepts_fenced_and_prefaced_json_objects():
+    assert AgentRuntime._parse_json_object(
+        'The result is below:\n\x60\x60\x60json\n{"approved": true, "issues": []}\n\x60\x60\x60'
+    ) == {"approved": True, "issues": []}
+    assert AgentRuntime._parse_json_object(
+        'Final answer: {"content": {"title": "DDA"}}\nSource: example'
+    ) == {"content": {"title": "DDA"}}
+
+
+def test_master_structured_envelope_is_unwrapped_to_task_content():
+    raw = {
+        "content": json.dumps({
+            "content": {"notes": {"title": "DDA"}, "questions": {"questions": []}}
+        }),
+        "provider": "test",
+    }
+    content, metadata = AgentRuntime._extract_content(raw)
+    assert content == {"notes": {"title": "DDA"}, "questions": {"questions": []}}
+    assert metadata == {"provider": "test"}
+    assert MASTER_OUTPUT_SCHEMA["required"] == ["content"]
+    assert MASTER_OUTPUT_SCHEMA["additionalProperties"] is False
