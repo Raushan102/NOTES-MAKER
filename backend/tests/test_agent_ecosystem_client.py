@@ -123,10 +123,10 @@ def test_agent_ecosystem_client_rejects_oversized_or_non_json_task_inputs():
         service_token="s" * 40,
         transport=httpx.MockTransport(lambda _request: httpx.Response(500)),
     )
-    with pytest.raises(ValueError, match="request limit"):
+    with pytest.raises(ValueError, match="200 KB request limit"):
         asyncio.run(client.run_task(
             goal="Run a task",
-            input={"text": "x" * 50_000},
+            input={"text": "x" * 210_000},
             access_token="user-jwt",
         ))
     with pytest.raises(ValueError, match="valid JSON"):
