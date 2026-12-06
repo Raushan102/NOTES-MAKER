@@ -2,7 +2,7 @@
 
 **A subject-independent AI study-notes platform powered by a structured-notes backend and a reusable multi-agent runtime.**
 
-NOTES-MAKER turns a learner's syllabus and instructions into an organised, versioned study workspace. A learner can keep separate notes for different subjects, parse a syllabus into units and nested topics, generate topic notes and quizzes, review weak areas with remedial explanations, track learning progress, and ask Dost questions about the approved material.
+NOTES-MAKER is being developed as a subject-independent AI study-notes platform. Its private backend supports separate subject notes, syllabus parsing into units and nested topics, versioned topic notes and quizzes, remedial explanations for weak areas, learning progress, and note-scoped Dost conversations.
 
 The application is designed so that the AI can help create and explain learning content without owning the learner's data or bypassing application rules.
 
@@ -45,7 +45,7 @@ When `AGENT_ECOSYSTEM_ENABLED=true`, the private structured-notes workflow deleg
 
 The backend remains responsible for authentication, note/topic ownership, version checks, answer-key separation, validation and saving. Topic generation uses the dedicated version-checked bridge; the other private AI tasks use the bounded generic task endpoint. With the feature flag disabled, the backend's configured provider remains the compatibility path.
 
-## Main capabilities
+## Backend capabilities
 
 - **Independent subject notes:** each note has its own syllabus, hierarchy, instructions, content and learning history.
 - **Structured syllabus parsing:** preserves units, nested topics, ordering and repeated entries.
@@ -143,4 +143,4 @@ The private application database and the Agent Ecosystem checkpoint database are
 
 Automated CI covers backend tests, PostgreSQL migration/RLS checks, Agent Ecosystem tests and container builds. These checks use deterministic test providers where appropriate; they do not prove that a deployment's real provider credentials, private networking, Supabase configuration or live end-to-end generation are correct. Use the opt-in checks in [agent_ecosystem/TESTING.md](agent_ecosystem/TESTING.md) before enabling the integration in a live environment.
 
-The frontend and deployment environment must be verified separately; a passing backend CI run is not a production deployment approval.
+The current frontend still targets the legacy demo endpoints; it is not yet wired to the private subject-note APIs described above. Frontend integration and browser-level verification remain separate work. The deployment environment must also be verified separately; a passing backend CI run is not a production deployment approval.
