@@ -75,6 +75,31 @@ Restart the server. `GET /api/health` shows the provider and model names in use.
 Keys are read from the environment only; they are never logged and never
 returned by the API.
 
+### Optional Agent Ecosystem service
+
+Private topic-note generation can be delegated to the separate Agent Ecosystem service.
+Keep `AGENT_ECOSYSTEM_ENABLED=false` until both services have been configured.
+For local development, set these values in `.env`:
+
+```env
+AGENT_ECOSYSTEM_ENABLED=true
+AGENT_ECOSYSTEM_URL=http://127.0.0.1:8010
+AGENT_ECOSYSTEM_SERVICE_TOKEN=<a distinct random secret of at least 32 characters>
+AGENT_ECOSYSTEM_TIMEOUT_SECONDS=300
+```
+
+Start the Agent Ecosystem service separately and configure its private environment
+with `NOTES_MAKER_API_BASE_URL=http://127.0.0.1:8000`, the same service token,
+its model registry path, checkpoint database path, and provider credentials.
+Do not reuse the Supabase key or a user access token as the service token.
+
+This integration currently delegates private topic-note generation. Syllabus
+parsing, remedial-content generation, and Dost chat still use the backend's
+configured AI provider. Keep the backend provider credentials configured for
+those operations; the Agent Ecosystem provider credentials belong only in its
+own private service environment.
+
+
 ## Seed and generate scripts
 
 Run these from the `backend` folder.
