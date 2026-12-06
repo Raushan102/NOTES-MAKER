@@ -126,6 +126,16 @@ the separate research evidence registry or provide automatic source search.
 
 The application adapter must call NOTES-MAKER's authenticated API/domain layer and return structured artifacts. It must not connect directly to the application database or bypass ownership, validation, or RLS rules. See `agent_ecosystem/integrations/notes_maker_contract.md`.
 
+The private service also exposes an authenticated generic task endpoint at
+`POST /v1/tasks/run`. It is used for structured syllabus parsing, remedial
+learning and Dost replies. Requests require both the short-lived caller bearer
+token and the separate service token. The bearer token is checked for presence
+at this private boundary but is never placed in the Task, model context,
+checkpoint store or logs. Generic tasks receive no tool grants. NOTES-MAKER
+validates every returned object and remains the only component that writes
+application data. Topic-note generation continues to use its dedicated
+version-checked bridge and save receipt.
+
 The complete build-to-test procedure, including local setup, real-provider opt-in, private service wiring, evidence checks, browser isolation, and end-to-end acceptance criteria, is documented in [TESTING.md](TESTING.md).
 
 Testing is split into:
