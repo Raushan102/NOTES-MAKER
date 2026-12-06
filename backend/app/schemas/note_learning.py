@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.schemas.quiz import Question
+from app.schemas.quiz import AnswerCheckOutput, Question
 
 
 class NoteRemedialSection(BaseModel):
@@ -38,3 +38,13 @@ class NoteRemedialReview(BaseModel):
 
     ok: bool
     issues: list[str] = Field(default_factory=list, max_length=10)
+
+
+class NoteRemedialAgentOutput(BaseModel):
+    """Complete ecosystem result, including independent answer and quality checks."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    remedial: NoteRemedialContent
+    answer_check: AnswerCheckOutput
+    review: NoteRemedialReview
