@@ -136,3 +136,51 @@ def test_private_note_chat_rejects_topic_from_another_note(quiz_client, monkeypa
         json={"topic_id": _topic_id, "message": "Explain this."},
     )
     assert response.status_code == 404
+
+
+def test_private_note_chat_uses_agent_ecosystem_when_enabled(
+    quiz_client, monkeypatch, settings_override
+):
+    from pydantic import SecretStr
+    from app.routes import note_chat
+
+    authenticate(USER_A)
+    note_id, topic_id = _make_note_topic(quiz_client, monkeypatch)
+    settings_override(
+        agent_ecosystem_enabled=True,
+        agent_ecosystem_url="https://agents.example.test",
+        agent_ecosystem_service_token=SecretStr("s" * 40),
+    )
+    seen = {}
+
+    class FakeAgentClient:
+        def __init__(self, **kwargs):
+            seen["client_config"] = kwargs
+
+        async def run_task(self, *, goal, input, access_token):
+            seen["goal"] = goal
+            seen["input"] = input
+            seen["access_token"] = access_token
+            return {
+                "content": {"reply": "The numerator shows how many equal parts are selected."},
+                "synthesis_metadata": {"verified": True},
+            }
+
+    async def unexpected_direct_chat(*_args, **_kwargs):
+        raise AssertionError("Direct backend chat must not run when Agent Ecosystem is enabled")
+
+    monkeypatch.setattr(note_chat, "AgentEcosystemClient", FakeAgentClient)
+    monkeypatch.setattr(note_chat.retry, "stream_chat", unexpected_direct_chat)
+
+    response = quiz_client.post(
+        f"/api/notes/{note_id}/chat",
+        headers={"Authorization": "Bearer validated-user-session"},
+        json={"topic_id": topic_id, "message": "What is a numerator?"},
+    )
+    assert response.status_code == 200, response.text
+    events = parse_sse(response.text)
+    assert events[-1]["event"] == "chat.done"
+    assert events[-1]["data"]["reply"].startswith("The numerator")
+    assert seen["access_token"] == "validated-user-session"
+    assert "validated-user-session" not in repr(seen["input"])
+    assert "What is a numerator?" in repr(seen["input"])
